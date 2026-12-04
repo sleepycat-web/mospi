@@ -1,4 +1,12 @@
 {
-  "rewrites": [{ "source": "/data.json", "destination": "/api/data" }],
-  "functions": { "api/data.js": { "maxDuration": 30 } }
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/data.json", "destination": "/api/data" },
+    { "source": "/fetch.html", "destination": "/fetch.html" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ],
+  "functions": {
+    "api/data.js": { "maxDuration": 30 }
+  }
 }

@@ -114,6 +114,8 @@ var ROWS=[
   ['GDP by 8 industries','gdp',function(b){return b.industry&&Object.keys(b.industry).length+' industries';},'nas/getNASData · 1, 21'],
   ['Unemployment rate (monthly)','plfs',function(b){return b.data&&'All India '+b.data.ur.all[0]+'%';},'plfs/getData · monthly'],
   ['Labour force participation & worker ratio (monthly)','plfs',function(b){return b.data&&'LFPR '+b.data.lfpr.all[0]+'%, WPR '+b.data.wpr.all[0]+'%';},'plfs/getData · monthly'],
+  ['Wholesale inflation (WPI headline, index)','wpi',function(b){return b.data&&b.data.headline&&'All Commodities '+b.data.headline[0]+'%, index '+b.data.index;},'wpi/getWpiData · All Commodities'],
+  ['WPI 3 major groups (Primary, Fuel, Mfg)','wpi',function(b){return b.data&&b.data.groups&&Object.keys(b.data.groups).length+' groups';},'wpi/getWpiData · major groups'],
   ['State jobs figures (quarterly)','plfsq',function(b){return b.states&&Object.keys(b.states.lfpr).length+' states, India LFPR '+b.india.lfpr[2]+'%';},'plfs/getData · quarterly bulletin'],
   ['"States like X" groupings','peers',null,'computed in api/data.js (k-means)']
 ];
