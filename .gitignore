@@ -1,4 +1,27 @@
-.vercel
+# dependencies and build output
 node_modules
 dist
+
+# Vercel CLI project link
+.vercel
+
+# local env and secrets
+.env
+.env.*
+
+# logs and editor/OS clutter
+*.log
 .DS_Store
+.vscode
+.idea
+
+# Vite's temporary config bundles
+vite.config.*.timestamp-*
+
+# Claude Code local state (per machine)
+.claude/scheduled_tasks.lock
+
+# graphify: commit the graph and its content-hashed cache, not machine-specific scratch files
+graphify-out/.graphify_*
+!graphify-out/.graphify_labels.json
+graphify-out/cache/stat-index.json

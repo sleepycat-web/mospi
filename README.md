@@ -14,13 +14,14 @@ AnkSetu 2.0 is a modern **React 18 + Vite + TypeScript + Tailwind CSS + Radix UI
 
 ```bash
 npm install
-npm run dev      # Local development server
+npm run dev      # Local dev server with live /data.json (http://localhost:5173)
 npm run build    # TypeScript type-check + production Vite bundle
 ```
 
 ## Documentation
 
-- **[CODE_DOCUMENTATION.md](CODE_DOCUMENTATION.md)** — Full module-by-module code, API, schema, and maintenance documentation.
-- **[VALUE_STUDY_ARCHITECTURE.md](VALUE_STUDY_ARCHITECTURE.md)** — High-level architecture & project structure.
-- **[PR_DESCRIPTION_ANKSETU_V2.md](PR_DESCRIPTION_ANKSETU_V2.md)** — Ready-to-use detailed Pull Request description for upstream/fork review.
-- **[data-inventory.md](data-inventory.md)** — Live API vs. snapshot inventory.
+- **[AGENTS.md](AGENTS.md)** — Design language, versioning and working rules.
+- **[documentation.md](docs/documentation.md)** — How the app and live data pipeline work.
+- **[CODE_DOCUMENTATION.md](docs/CODE_DOCUMENTATION.md)** — Full module-by-module code, API, schema, and maintenance documentation.
+- **[VALUE_STUDY_ARCHITECTURE.md](docs/VALUE_STUDY_ARCHITECTURE.md)** — High-level architecture & project structure.
+- **[data-inventory.md](docs/data-inventory.md)** — Live API vs. snapshot inventory.

@@ -63,11 +63,11 @@ Every live value was checked against the snapshot for the same period. They matc
 
 ## 4. Checking it yourself
 
-Open **/fetch.html** (locally: http://localhost:3000/fetch.html) for a live status table, with a Refetch button.
+Open **/fetch.html** (locally: http://localhost:5173/fetch.html) for a live status table, with a Refetch button.
 
 ```bash
-node dev.js
-curl -s http://localhost:3000/data.json | python3 -m json.tool | less
+npm run dev
+curl -s http://localhost:5173/data.json | python3 -m json.tool | less
 ```
 
 - `blocks` holds what was sent.

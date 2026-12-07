@@ -1,6 +1,6 @@
 # AnkSetu 2.0 — Modern React + Vite + TypeScript Architecture
 
-AnkSetu 2.0 replaces the legacy single-file `index.html` monolith with a clean, modular **React 18 + Vite + TypeScript + Tailwind CSS + Radix UI + Recharts + Lucide** web application while preserving the live Vercel serverless MoSPI API backend (`api/data.js`) and the `patches_by_rana2hin/` auto-apply GitHub Actions workflow.
+AnkSetu 2.0 replaces the legacy single-file `index.html` monolith with a clean, modular **React 18 + Vite + TypeScript + Tailwind CSS + Radix UI + Recharts + Lucide** web application while preserving the live Vercel serverless MoSPI API backend (`api/data.js`).
 
 ---
 
@@ -35,16 +35,13 @@ mospi/
 │       ├── IndustryPage.tsx            GVA 8 industries, IIP 23 NIC groups & WPI major groups
 │       ├── AskAndCheckPage.tsx         Unified EN/Hindi Smart Q&A + Official Data Fact-Checker
 │       └── ToolsPage.tsx               My Prices Calculator, ARIMA Outlook Fan Chart & Official Sources
-├── .github/workflows/
-│   └── auto-apply-patches.yml          Auto-applies patches uploaded to patches_by_rana2hin/
-└── patches_by_rana2hin/                Patch drop folder + applied/ archive
 ```
 
 ## 2. Local Development & Vercel Deployment
 
 ```bash
 npm install
-npm run dev      # local Vite dev server
+npm run dev      # local Vite dev server (also serves live /data.json)
 npm run build    # TypeScript check + production Vite bundle in dist/
 ```
 

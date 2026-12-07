@@ -6,157 +6,204 @@
 <title>AnkSetu · Live data status</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&family=Noto+Sans+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
 <style>
-:root{--bg:#F3F5F9;--surface:#fff;--surface-2:#E9EEF7;--ink:#0D1B33;--muted:#566480;--line:#D9E0EC;--gov:#0B2A5B;--brand:#1C3F94;
-  --good:#17724A;--good-bg:#E2F3EA;--bad:#B42318;--bad-bg:#FCE6E3;--warn:#8A5A00;--warn-bg:#FFF1D6;--na:#566480;--na-bg:#E9EEF7}
+/* Tokens mirror AGENTS.md "Design language" (light + dark). Flat surfaces, Noto Sans only, borderless tinted badges. */
+:root{color-scheme:light;--bg:#F3F5F9;--surface:#fff;--surface-2:#E9EEF7;--ink:#0D1B33;--muted:#566480;--line:#D9E0EC;--gov:#0B2A5B;--navy2:#123A7A;--brand:#1C3F94;--kicker:#123A7A;
+  --good:#17724A;--good-bg:#E2F3EA;--bad:#B42318;--bad-bg:#FCE6E3;--accent:#B85A00;--accent-bg:#FFEFD9;--na:#44516C;--na-bg:#E9EEF7}
+html[data-theme="dark"]{color-scheme:dark;--bg:#0A1220;--surface:#111C31;--surface-2:#23314D;--ink:#E8EEF8;--muted:#9AA9C2;--line:#23314D;--gov:#0B1A33;--navy2:#13274A;--brand:#8FB0FF;--kicker:#93C5FD;
+  --good:#4CC38A;--good-bg:#123426;--bad:#FF8A7A;--bad-bg:#3A1A17;--accent:#FFA347;--accent-bg:#2B1D0B;--na:#B7C2D6;--na-bg:#23314D}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 'Noto Sans',system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Noto Sans','Noto Sans Devanagari',system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
 .top{background:var(--gov);color:#fff}
 .wrap{max-width:1080px;margin:0 auto;padding:0 20px;width:100%}
 .top .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:14px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:12px}
 .brand b{font-size:21px;font-weight:800}.brand b span{color:#FF9933}
 .brand small{display:block;color:#C9D5EE;font-size:12.5px}
-.btn{border:1px solid rgba(255,255,255,.35);background:#fff;color:var(--gov);font:inherit;font-weight:700;border-radius:8px;padding:8px 16px;cursor:pointer}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border:1px solid #fff;background:#fff;color:#0B2A5B;font:inherit;font-size:15px;font-weight:700;border-radius:8px;padding:8px 16px;cursor:pointer;text-decoration:none;transition:background-color .15s,border-color .15s,color .15s}
+.btn:hover{background:#E9EEF7;border-color:#E9EEF7}
 .btn:disabled{opacity:.6;cursor:wait}
-.btn.ghost{background:transparent;color:#fff}
+.btn.ghost{background:transparent;border-color:#4A6496;color:#fff}
+.btn.ghost:hover{background:var(--navy2);border-color:#C9D5EE}
+.top a:focus-visible,.top button:focus-visible,.foot a:focus-visible{outline:2px solid #fff;outline-offset:2px}
 main{flex:1;padding-block:24px 40px;display:flex;flex-direction:column;gap:20px}
-h1{font-size:26px;margin:0}
-h2{font-size:18px;margin:0 0 4px}
-.lede{color:var(--muted);margin:4px 0 0}
-.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-.stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.stat .k{font-size:12.5px;color:var(--muted);font-weight:600}
-.stat .v{font-family:'Noto Sans Mono',monospace;font-size:26px;font-weight:600;line-height:1.2}
+.kicker{margin:0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--kicker)}
+h1{font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.01em;margin:4px 0 0}
+@media (min-width:640px){h1{font-size:30px}}
+h2{font-size:16px;font-weight:700;margin:0 0 2px}
+.lede{color:var(--muted);margin:6px 0 0}
+.path{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.err .path{color:inherit}
+/* Stat strip: one card, figures separated by 1px rules (2 columns on phones, 4 from 600px). */
+.summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.summary:empty{display:none}
+@media (min-width:600px){.summary{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.stat{background:var(--surface);padding:14px 16px;min-width:0}
+.stat .k{font-size:12px;color:var(--muted);margin-top:2px}
+.stat .v{font-size:20px;font-weight:600;line-height:1.3;white-space:nowrap}
+.num{font-family:inherit;font-variant-numeric:tabular-nums}
 .stat .v.good{color:var(--good)}.stat .v.bad{color:var(--bad)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.card .hd{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-width:0}
+.card .hd{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
 .card .hd p{margin:0;color:var(--muted);font-size:13px}
+.tbl{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse}
+table.wide{min-width:760px}
+table.mid{min-width:520px}
 th,td{text-align:left;padding:10px 16px;border-top:1px solid var(--line);vertical-align:top;font-size:14px}
-th{background:var(--surface-2);font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-top:0}
-td.mono,.mono{font-family:'Noto Sans Mono',monospace;font-size:13px}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:2px 10px;border-radius:999px;white-space:nowrap}
-.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+th{background:var(--surface-2);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-top:0;white-space:nowrap}
+td.fig{font-variant-numeric:tabular-nums}
+td.src{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+/* Badges: borderless tinted pills, no dot, no outline (same tones as Badge in ui.tsx). */
+.pill{display:inline-flex;align-items:center;max-width:100%;font-size:12px;font-weight:600;line-height:1.5;padding:2px 10px;border-radius:999px}
 .live{background:var(--good-bg);color:var(--good)}
 .fail{background:var(--bad-bg);color:var(--bad)}
-.part{background:var(--warn-bg);color:var(--warn)}
+.part{background:var(--accent-bg);color:var(--accent)}
 .hard{background:var(--na-bg);color:var(--na)}
 .muted{color:var(--muted)}
 .err{background:var(--bad-bg);color:var(--bad);border-radius:10px;padding:12px 16px;font-size:14px}
-.sk{display:inline-block;height:12px;border-radius:6px;background:linear-gradient(90deg,var(--surface-2) 25%,#dfe6f2 37%,var(--surface-2) 63%);background-size:400% 100%;animation:sk 1.4s ease infinite}
-@keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
-@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+/* Loading placeholder: flat static block. */
+.sk{display:inline-block;max-width:100%;height:12px;border-radius:6px;background:var(--surface-2);vertical-align:middle}
 .foot{background:var(--gov);color:#C9D5EE;font-size:13px}
 .foot .wrap{padding-block:16px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .foot a{color:#fff}
-@media (max-width:700px){th:nth-child(4),td:nth-child(4){display:none}}
 </style>
+<script>
+// Follow the app's saved theme (App.tsx stores 'anksetu-theme'); fall back to the OS setting.
+(function(){try{var t=localStorage.getItem('anksetu-theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)t='dark';document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){}})();
+</script>
 </head>
 <body>
 <header class="top"><div class="wrap">
   <div class="brand"><svg width="40" height="40" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22.5" fill="#fff" stroke="#FF9933" stroke-width="3"/><circle cx="24" cy="24" r="17.5" fill="none" stroke="#138808" stroke-width="1.2" stroke-dasharray="2 2.2"/><rect x="14" y="25" width="4.6" height="9" rx="1" fill="#0B2A5B"/><rect x="21.7" y="20" width="4.6" height="14" rx="1" fill="#0B2A5B"/><rect x="29.4" y="15" width="4.6" height="19" rx="1" fill="#0B2A5B"/><path d="M10 27C15 15 33 15 38 27" fill="none" stroke="#FF9933" stroke-width="2.6" stroke-linecap="round"/><path d="M10 35h28" stroke="#0B2A5B" stroke-width="2.4" stroke-linecap="round"/></svg>
-    <div><b>Ank<span>Setu</span></b><small>Live data status</small></div></div>
-  <div style="display:flex;gap:8px"><a class="btn ghost" href="/" style="text-decoration:none">Open app</a><button class="btn" id="refetch">↻ Refetch now</button></div>
+    <div><b>Ank<span>Setu</span></b><small data-hi="लाइव डेटा स्थिति">Live data status</small></div></div>
+  <div class="actions"><button class="btn ghost" id="lang" type="button" aria-label="Switch language / भाषा बदलें">हिंदी</button><a class="btn ghost" href="/" data-hi="ऐप खोलें">Open app</a><button class="btn" id="refetch" type="button">↻ Refetch now</button></div>
 </div></header>
 
 <main class="wrap">
   <div>
-    <h1>What is live and what isn't</h1>
-    <p class="lede">This page calls <span class="mono">/data.json</span>, which fetches from <span class="mono">api.mospi.gov.in</span> on every request, and shows what came back. <span id="when"></span></p>
+    <p class="kicker" data-hi="डेटा स्रोत">Data sources</p>
+    <h1 data-hi="क्या लाइव है और क्या नहीं">What is live and what isn't</h1>
+    <p class="lede"><span data-hi-html="यह पेज &lt;span class=&quot;path&quot;&gt;/data.json&lt;/span&gt; को कॉल करता है, जो हर अनुरोध पर &lt;span class=&quot;path&quot;&gt;api.mospi.gov.in&lt;/span&gt; से डेटा लाता है, और जो मिला वह दिखाता है।">This page calls <span class="path">/data.json</span>, which fetches from <span class="path">api.mospi.gov.in</span> on every request, and shows what came back.</span> <span id="when"></span></p>
   </div>
   <div id="error"></div>
   <div class="summary" id="summary"></div>
   <section class="card">
-    <div class="hd"><h2>Fetched automatically from MoSPI</h2><p>Each row is checked in the response just received.</p></div>
-    <table><thead><tr><th>Dataset</th><th>Status</th><th>Latest period</th><th>Sample value</th><th>Source</th></tr></thead><tbody id="rows"></tbody></table>
+    <div class="hd"><h2 data-hi="MoSPI से अपने-आप प्राप्त">Fetched automatically from MoSPI</h2><p data-hi="हर पंक्ति अभी मिले जवाब में जाँची जाती है।">Each row is checked in the response just received.</p></div>
+    <div class="tbl"><table class="wide"><thead><tr><th data-hi="डेटासेट">Dataset</th><th data-hi="स्थिति">Status</th><th data-hi="नवीनतम अवधि">Latest period</th><th data-hi="नमूना मान">Sample value</th><th data-hi="स्रोत">Source</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
   <section class="card">
-    <div class="hd"><h2>Not fetched (hardcoded in the app)</h2><p>The MoSPI API doesn't provide these.</p></div>
-    <table><thead><tr><th>Data</th><th>Status</th><th>Why</th></tr></thead><tbody>
-      <tr><td>Release calendar ("Coming up")</td><td><span class="pill hard">Hardcoded</span></td><td class="muted">Not in the API. Update when MoSPI revises its advance release calendar.</td></tr>
-      <tr><td>Outlook projections (ARIMA, FY27–FY31)</td><td><span class="pill hard">Hardcoded</span></td><td class="muted">Model output fitted offline on annual data; refresh once a year.</td></tr>
-      <tr><td>Press release PDF links</td><td><span class="pill hard">Hardcoded</span></td><td class="muted">The API doesn't return release URLs; live data links to mospi.gov.in.</td></tr>
-      <tr><td>Exact release dates</td><td><span class="pill hard">Estimated</span></td><td class="muted">The API doesn't return them; estimated from the usual schedule.</td></tr>
-      <tr><td>State-wise unemployment rate</td><td><span class="pill hard">Not available</span></td><td class="muted">The app shows labour force participation for states instead.</td></tr>
-      <tr><td>Monthly state jobs data, city and district figures</td><td><span class="pill hard">Not available</span></td><td class="muted">MoSPI publishes monthly PLFS for All India only, and no city or district figures.</td></tr>
-    </tbody></table>
+    <div class="hd"><h2 data-hi="प्राप्त नहीं (ऐप में तय)">Not fetched (hardcoded in the app)</h2><p data-hi="MoSPI API ये उपलब्ध नहीं कराता।">The MoSPI API doesn't provide these.</p></div>
+    <div class="tbl"><table class="mid"><thead><tr><th data-hi="डेटा">Data</th><th data-hi="स्थिति">Status</th><th data-hi="कारण">Why</th></tr></thead><tbody>
+      <tr><td data-hi="रिलीज़ कैलेंडर (&quot;आने वाले&quot;)">Release calendar ("Coming up")</td><td><span class="pill hard" data-hi="तय">Hardcoded</span></td><td class="muted" data-hi="API में नहीं है। MoSPI जब अग्रिम रिलीज़ कैलेंडर बदले, तब अपडेट करें।">Not in the API. Update when MoSPI revises its advance release calendar.</td></tr>
+      <tr><td data-hi="आउटलुक अनुमान (ARIMA, FY27–FY31)">Outlook projections (ARIMA, FY27–FY31)</td><td><span class="pill hard" data-hi="तय">Hardcoded</span></td><td class="muted" data-hi="वार्षिक आँकड़ों पर ऑफ़लाइन बना मॉडल; साल में एक बार अपडेट करें।">Model output fitted offline on annual data; refresh once a year.</td></tr>
+      <tr><td data-hi="प्रेस विज्ञप्ति PDF लिंक">Press release PDF links</td><td><span class="pill hard" data-hi="तय">Hardcoded</span></td><td class="muted" data-hi="API रिलीज़ के URL नहीं देता; लाइव डेटा mospi.gov.in से जुड़ता है।">The API doesn't return release URLs; live data links to mospi.gov.in.</td></tr>
+      <tr><td data-hi="सटीक रिलीज़ तिथियाँ">Exact release dates</td><td><span class="pill hard" data-hi="अनुमानित">Estimated</span></td><td class="muted" data-hi="API ये नहीं देता; सामान्य समय-सारणी से अनुमानित।">The API doesn't return them; estimated from the usual schedule.</td></tr>
+      <tr><td data-hi="राज्यवार बेरोज़गारी दर">State-wise unemployment rate</td><td><span class="pill hard" data-hi="उपलब्ध नहीं">Not available</span></td><td class="muted" data-hi="इसकी जगह ऐप राज्यों के लिए श्रम बल भागीदारी दिखाता है।">The app shows labour force participation for states instead.</td></tr>
+      <tr><td data-hi="मासिक राज्य रोज़गार आँकड़े, शहर और ज़िला आँकड़े">Monthly state jobs data, city and district figures</td><td><span class="pill hard" data-hi="उपलब्ध नहीं">Not available</span></td><td class="muted" data-hi="MoSPI मासिक PLFS केवल अखिल भारत के लिए जारी करता है, शहर या ज़िले के आँकड़े नहीं।">MoSPI publishes monthly PLFS for All India only, and no city or district figures.</td></tr>
+    </tbody></table></div>
   </section>
 </main>
 
-<footer class="foot"><div class="wrap"><span>Data: Ministry of Statistics &amp; Programme Implementation (MoSPI), Government of India</span><a href="https://api.mospi.gov.in/" target="_blank" rel="noopener">api.mospi.gov.in</a></div></footer>
+<footer class="foot"><div class="wrap"><span data-hi="डेटा: सांख्यिकी और कार्यक्रम कार्यान्वयन मंत्रालय (MoSPI), भारत सरकार">Data: Ministry of Statistics &amp; Programme Implementation (MoSPI), Government of India</span><a href="https://api.mospi.gov.in/" target="_blank" rel="noopener">api.mospi.gov.in</a></div></footer>
 
 <script>
 (function(){
 'use strict';
-var M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-var QM=['Apr–Jun','Jul–Sep','Oct–Dec','Jan–Mar'];
+// Language follows the app (App.tsx stores 'anksetu-lang' = 'en' | 'hi'); the toggle here writes the same key.
+var LANG='en';try{LANG=localStorage.getItem('anksetu-lang')==='hi'?'hi':'en';}catch(e){}
+function T(en,hi){return LANG==='hi'?hi:en;}
+var M={en:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],hi:['जन॰','फ़र॰','मार्च','अप्रैल','मई','जून','जुल॰','अग॰','सित॰','अक्टू॰','नव॰','दिस॰']};
+var QM={en:['Apr–Jun','Jul–Sep','Oct–Dec','Jan–Mar'],hi:['अप्रैल–जून','जुलाई–सितंबर','अक्टूबर–दिसंबर','जनवरी–मार्च']};
 function per(p){
   if(!p)return '—';
-  if(p.m)return M[p.m-1]+' '+p.y;
-  return 'Q'+p.q+' '+p.fy+'-'+String((p.fy+1)%100).padStart(2,'0')+' ('+QM[p.q-1]+' '+(p.q===4?p.fy+1:p.fy)+')';
+  if(p.m)return M[LANG][p.m-1]+' '+p.y;
+  return T('Q','ति')+p.q+' '+p.fy+'-'+String((p.fy+1)%100).padStart(2,'0')+' ('+QM[LANG][p.q-1]+' '+(p.q===4?p.fy+1:p.fy)+')';
 }
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function pct(x){return (x>0?'+':'')+x+'%';}
 // Each row: label, block, check(body) -> sample text or null if missing, endpoint
 var ROWS=[
-  ['Retail inflation (headline, index)','cpi',function(b){return b.data&&b.data.headline&&'All India '+b.data.headline.all[0]+'%';},'cpi/getCPIData'],
-  ['Food inflation','cpi',function(b){return b.data&&b.data.food&&'All India '+b.data.food.all[0]+'%';},'cpi/getCPIData · group Food'],
-  ['12 CPI categories','cpi',function(b){return b.div&&Object.keys(b.div).length+' categories';},'cpi/getCPIData'],
-  ['Inflation by state/UT','cpi',function(b){return b.states&&Object.keys(b.states.values).length+' states/UTs';},'cpi/getCPIData'],
-  ['Top 5 / bottom 5 items','cpi',function(b){return b.items&&b.items[0].en+' '+pct(b.items[0].v)+' … '+b.items[b.items.length-1].en+' '+pct(b.items[b.items.length-1].v);},'cpi/getCPIData · items'],
-  ['Industrial output (overall, index)','iip',function(b){return b.data&&'Growth '+pct(b.data.overall[0])+', index '+b.data.index;},'iip/getIipData · General'],
-  ['IIP sectors and use-based categories','iip',function(b){return b.data&&b.data.sectors&&'3 sectors, '+Object.keys(b.data.use).length+' categories';},'iip/getIipData · Sectoral, Use-based'],
-  ['23 manufacturing industries (NIC)','iip',function(b){return b.groups&&Object.keys(b.groups).length+' industries, total '+pct(b.total.g);},'iip/getIipData · Sectoral'],
-  ['GDP growth (real, GVA, nominal, size)','gdp',function(b){return b.data&&'Real '+b.data.real[0]+'%, ₹'+b.data.level+' lakh cr';},'nas/getNASData · 5, 21, 22'],
-  ['Primary / secondary / tertiary growth','gdp',function(b){return b.data&&b.data.sectors&&Object.keys(b.data.sectors).map(function(k){return b.data.sectors[k][0]+'%';}).join(' / ');},'computed from nas/getNASData · 1'],
-  ['GDP by 8 industries','gdp',function(b){return b.industry&&Object.keys(b.industry).length+' industries';},'nas/getNASData · 1, 21'],
-  ['Unemployment rate (monthly)','plfs',function(b){return b.data&&'All India '+b.data.ur.all[0]+'%';},'plfs/getData · monthly'],
-  ['Labour force participation & worker ratio (monthly)','plfs',function(b){return b.data&&'LFPR '+b.data.lfpr.all[0]+'%, WPR '+b.data.wpr.all[0]+'%';},'plfs/getData · monthly'],
-  ['Wholesale inflation (WPI headline, index)','wpi',function(b){return b.data&&b.data.headline&&'All Commodities '+b.data.headline[0]+'%, index '+b.data.index;},'wpi/getWpiData · All Commodities'],
-  ['WPI 3 major groups (Primary, Fuel, Mfg)','wpi',function(b){return b.data&&b.data.groups&&Object.keys(b.data.groups).length+' groups';},'wpi/getWpiData · major groups'],
-  ['State jobs figures (quarterly)','plfsq',function(b){return b.states&&Object.keys(b.states.lfpr).length+' states, India LFPR '+b.india.lfpr[2]+'%';},'plfs/getData · quarterly bulletin'],
-  ['"States like X" groupings','peers',null,'computed in api/data.js (k-means)']
+  [['Retail inflation (headline, index)','खुदरा महँगाई (मुख्य, सूचकांक)'],'cpi',function(b){return b.data&&b.data.headline&&T('All India ','अखिल भारत ')+b.data.headline.all[0]+'%';},'cpi/getCPIData'],
+  [['Food inflation','खाद्य महँगाई'],'cpi',function(b){return b.data&&b.data.food&&T('All India ','अखिल भारत ')+b.data.food.all[0]+'%';},'cpi/getCPIData · group Food'],
+  [['12 CPI categories','CPI की 12 श्रेणियाँ'],'cpi',function(b){return b.div&&Object.keys(b.div).length+T(' categories',' श्रेणियाँ');},'cpi/getCPIData'],
+  [['Inflation by state/UT','राज्य/UT अनुसार महँगाई'],'cpi',function(b){return b.states&&Object.keys(b.states.values).length+T(' states/UTs',' राज्य/UT');},'cpi/getCPIData'],
+  [['Top 5 / bottom 5 items','शीर्ष 5 / निचली 5 वस्तुएँ'],'cpi',function(b){return b.items&&b.items[0].en+' '+pct(b.items[0].v)+' … '+b.items[b.items.length-1].en+' '+pct(b.items[b.items.length-1].v);},'cpi/getCPIData · items'],
+  [['Industrial output (overall, index)','औद्योगिक उत्पादन (कुल, सूचकांक)'],'iip',function(b){return b.data&&T('Growth ','वृद्धि ')+pct(b.data.overall[0])+T(', index ',', सूचकांक ')+b.data.index;},'iip/getIipData · General'],
+  [['IIP sectors and use-based categories','IIP क्षेत्र और उपयोग-आधारित श्रेणियाँ'],'iip',function(b){return b.data&&b.data.sectors&&T('3 sectors, ','3 क्षेत्र, ')+Object.keys(b.data.use).length+T(' categories',' श्रेणियाँ');},'iip/getIipData · Sectoral, Use-based'],
+  [['23 manufacturing industries (NIC)','23 विनिर्माण उद्योग (NIC)'],'iip',function(b){return b.groups&&Object.keys(b.groups).length+T(' industries, total ',' उद्योग, कुल ')+pct(b.total.g);},'iip/getIipData · Sectoral'],
+  [['GDP growth (real, GVA, nominal, size)','GDP वृद्धि (वास्तविक, GVA, नाममात्र, आकार)'],'gdp',function(b){return b.data&&T('Real ','वास्तविक ')+b.data.real[0]+'%, ₹'+b.data.level+T(' lakh cr',' लाख करोड़');},'nas/getNASData · 5, 21, 22'],
+  [['Primary / secondary / tertiary growth','प्राथमिक / द्वितीयक / तृतीयक वृद्धि'],'gdp',function(b){return b.data&&b.data.sectors&&Object.keys(b.data.sectors).map(function(k){return b.data.sectors[k][0]+'%';}).join(' / ');},'computed from nas/getNASData · 1'],
+  [['GDP by 8 industries','8 उद्योगों के अनुसार GDP'],'gdp',function(b){return b.industry&&Object.keys(b.industry).length+T(' industries',' उद्योग');},'nas/getNASData · 1, 21'],
+  [['Unemployment rate (monthly)','बेरोज़गारी दर (मासिक)'],'plfs',function(b){return b.data&&T('All India ','अखिल भारत ')+b.data.ur.all[0]+'%';},'plfs/getData · monthly'],
+  [['Labour force participation & worker ratio (monthly)','श्रम बल भागीदारी व कार्यकर्ता अनुपात (मासिक)'],'plfs',function(b){return b.data&&'LFPR '+b.data.lfpr.all[0]+'%, WPR '+b.data.wpr.all[0]+'%';},'plfs/getData · monthly'],
+  [['Wholesale inflation (WPI headline, index)','थोक महँगाई (WPI मुख्य, सूचकांक)'],'wpi',function(b){return b.data&&b.data.headline&&T('All Commodities ','सभी वस्तुएँ ')+b.data.headline[0]+T('%, index ','%, सूचकांक ')+b.data.index;},'wpi/getWpiData · All Commodities'],
+  [['WPI 3 major groups (Primary, Fuel, Mfg)','WPI के 3 मुख्य समूह (प्राथमिक, ईंधन, विनिर्माण)'],'wpi',function(b){return b.data&&b.data.groups&&Object.keys(b.data.groups).length+T(' groups',' समूह');},'wpi/getWpiData · major groups'],
+  [['State jobs figures (quarterly)','राज्य रोज़गार आँकड़े (तिमाही)'],'plfsq',function(b){return b.states&&Object.keys(b.states.lfpr).length+T(' states, India LFPR ',' राज्य, भारत LFPR ')+b.india.lfpr[2]+'%';},'plfs/getData · quarterly bulletin'],
+  [['"States like X" groupings','"X जैसे राज्य" समूह'],'peers',null,'computed in api/data.js (k-means)']
 ];
 var $=function(id){return document.getElementById(id);};
 var btn=$('refetch');
 function skeleton(){
-  $('summary').innerHTML=[0,1,2,3].map(function(){return '<div class="stat"><div class="k"><span class="sk" style="width:60%"></span></div><div class="v"><span class="sk" style="width:40%;height:22px"></span></div></div>';}).join('');
-  $('rows').innerHTML=ROWS.map(function(r){return '<tr><td>'+esc(r[0])+'</td><td><span class="sk" style="width:60px"></span></td><td><span class="sk" style="width:90px"></span></td><td><span class="sk" style="width:140px"></span></td><td><span class="sk" style="width:120px"></span></td></tr>';}).join('');
+  $('summary').innerHTML=[0,1,2,3].map(function(){return '<div class="stat"><div class="v"><span class="sk" style="width:40%;height:22px"></span></div><div class="k"><span class="sk" style="width:60%"></span></div></div>';}).join('');
+  $('rows').innerHTML=ROWS.map(function(r){return '<tr><td>'+esc(T(r[0][0],r[0][1]))+'</td><td><span class="sk" style="width:60px"></span></td><td><span class="sk" style="width:90px"></span></td><td><span class="sk" style="width:140px"></span></td><td><span class="sk" style="width:120px"></span></td></tr>';}).join('');
 }
 function render(body,ms){
   var B=body.blocks||{},E=body.errors||{},S=body.skipped||{},live=0,missing=0;
   $('rows').innerHTML=ROWS.map(function(r){
     var k=r[1],blk=k==='peers'?body.peers:B[k],sample=null,status;
-    if(k==='peers'){sample=blk&&('Inflation: '+blk.lenses.prices.k+' groups, jobs: '+blk.lenses.labour.k+' groups');}
+    if(k==='peers'){sample=blk&&(T('Inflation: ','महँगाई: ')+blk.lenses.prices.k+T(' groups, jobs: ',' समूह, रोज़गार: ')+blk.lenses.labour.k+T(' groups',' समूह'));}
     else if(blk){try{sample=r[2](blk)||null;}catch(e){sample=null;}}
-    if(sample){status='<span class="pill live">Live</span>';live++;}
-    else if(blk){status='<span class="pill part">Partly missing</span>';missing++;}
-    else{status='<span class="pill fail">Not fetched</span>';missing++;}
-    var why=!sample?(E[k]||(S[k]||[]).join('; ')||(k==='peers'?'Needs live state data for both inflation and jobs':'')):'';
-    return '<tr><td>'+esc(r[0])+'</td><td>'+status+'</td><td class="mono">'+(blk&&blk.period?per(blk.period):k==='peers'&&blk?'with state data':'—')+'</td><td class="mono">'+(sample?esc(sample):'<span class="muted">'+esc(why||'—')+'</span>')+'</td><td class="mono muted">'+esc(r[3])+'</td></tr>';
+    if(sample){status='<span class="pill live">'+T('Live','लाइव')+'</span>';live++;}
+    else if(blk){status='<span class="pill part">'+T('Partly missing','आंशिक रूप से अनुपलब्ध')+'</span>';missing++;}
+    else{status='<span class="pill fail">'+T('Not fetched','प्राप्त नहीं')+'</span>';missing++;}
+    var why=!sample?(E[k]||(S[k]||[]).join('; ')||(k==='peers'?T('Needs live state data for both inflation and jobs','महँगाई और रोज़गार दोनों के लाइव राज्य आँकड़े चाहिए'):'')):'';
+    return '<tr><td>'+esc(T(r[0][0],r[0][1]))+'</td><td>'+status+'</td><td class="fig">'+(blk&&blk.period?per(blk.period):k==='peers'&&blk?T('with state data','राज्य आँकड़ों के साथ'):'—')+'</td><td class="fig">'+(sample?esc(sample):'<span class="muted">'+esc(why||'—')+'</span>')+'</td><td class="src">'+esc(r[3])+'</td></tr>';
   }).join('');
   $('summary').innerHTML=
-    '<div class="stat"><div class="k">Live datasets</div><div class="v good">'+live+' / '+ROWS.length+'</div></div>'+
-    '<div class="stat"><div class="k">Missing right now</div><div class="v'+(missing?' bad':'')+'">'+missing+'</div></div>'+
-    '<div class="stat"><div class="k">Fetch time</div><div class="v">'+(ms/1000).toFixed(1)+'s</div></div>'+
-    '<div class="stat"><div class="k">Fetched at (IST)</div><div class="v" style="font-size:20px">'+new Date(body.generated).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})+'</div></div>';
-  $('when').textContent='Last fetched '+new Date(body.generated).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'})+' IST.';
+    '<div class="stat"><div class="v num good">'+live+'&nbsp;/&nbsp;'+ROWS.length+'</div><div class="k">'+T('Live datasets','लाइव डेटासेट')+'</div></div>'+
+    '<div class="stat"><div class="v num'+(missing?' bad':'')+'">'+missing+'</div><div class="k">'+T('Missing right now','अभी अनुपलब्ध')+'</div></div>'+
+    '<div class="stat"><div class="v num">'+(ms/1000).toFixed(1)+T('s',' सेकंड')+'</div><div class="k">'+T('Fetch time','प्राप्ति समय')+'</div></div>'+
+    '<div class="stat"><div class="v num">'+new Date(body.generated).toLocaleTimeString(T('en-IN','hi-IN'),{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})+'</div><div class="k">'+T('Fetched at (IST)','प्राप्ति समय (IST)')+'</div></div>';
+  $('when').textContent=T('Last fetched ','अंतिम बार प्राप्त: ')+new Date(body.generated).toLocaleString(T('en-IN','hi-IN'),{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'})+' IST.';
 }
 function load(){
-  btn.disabled=true;btn.textContent='Fetching…';$('error').innerHTML='';skeleton();
+  btn.disabled=true;btn.textContent=T('Fetching…','प्राप्त हो रहा है…');$('error').innerHTML='';skeleton();
   var t=performance.now();
   fetch('/data.json?t='+Date.now(),{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
-    .then(function(b){render(b,performance.now()-t);})
-    .catch(function(e){
-      $('error').innerHTML='<div class="err"><b>Could not reach /data.json</b> ('+esc(e.message)+'). Run <span class="mono">node dev.js</span> and open <span class="mono">http://localhost:3000/fetch.html</span>, or open this page on the deployed site.</div>';
-      $('summary').innerHTML='';$('rows').innerHTML=ROWS.map(function(r){return '<tr><td>'+esc(r[0])+'</td><td><span class="pill fail">Unknown</span></td><td>—</td><td>—</td><td class="mono muted">'+esc(r[3])+'</td></tr>';}).join('');
+    .then(function(b){last={body:b,ms:performance.now()-t};lastErr=null;render(last.body,last.ms);})
+    .catch(function(e){last=null;lastErr=e;showError();
     })
-    .then(function(){btn.disabled=false;btn.textContent='↻ Refetch now';});
+    .then(function(){btn.disabled=false;btn.textContent=T('↻ Refetch now','↻ फिर से प्राप्त करें');});
 }
+var last=null,lastErr=null;
+function showError(){
+  $('error').innerHTML='<div class="err"><b>'+T('Could not reach /data.json','/data.json तक नहीं पहुँच सके')+'</b> ('+esc(lastErr.message)+'). '+T('Run <span class="path">npm run dev</span> and open <span class="path">http://localhost:5173/fetch.html</span>, or open this page on the deployed site.','<span class="path">npm run dev</span> चलाएँ और <span class="path">http://localhost:5173/fetch.html</span> खोलें, या यह पेज लाइव साइट पर खोलें।')+'</div>';
+  $('summary').innerHTML='';$('rows').innerHTML=ROWS.map(function(r){return '<tr><td>'+esc(T(r[0][0],r[0][1]))+'</td><td><span class="pill fail">'+T('Unknown','अज्ञात')+'</span></td><td>—</td><td>—</td><td class="src">'+esc(r[3])+'</td></tr>';}).join('');
+}
+// Static text: English lives in the markup; data-hi (text) / data-hi-html (markup) carry the Hindi.
+var STATIC=[].slice.call(document.querySelectorAll('[data-hi],[data-hi-html]')).map(function(el){return {el:el,en:el.innerHTML};});
+function applyLang(){
+  document.documentElement.lang=LANG;
+  document.title=T('AnkSetu · Live data status','AnkSetu · लाइव डेटा स्थिति');
+  STATIC.forEach(function(x){
+    if(LANG==='hi'){if(x.el.hasAttribute('data-hi-html'))x.el.innerHTML=x.el.getAttribute('data-hi-html');else x.el.textContent=x.el.getAttribute('data-hi');}
+    else x.el.innerHTML=x.en;
+  });
+  $('lang').textContent=T('हिंदी','EN');
+  if(!btn.disabled)btn.textContent=T('↻ Refetch now','↻ फिर से प्राप्त करें');
+  if(last)render(last.body,last.ms);else if(lastErr)showError();else if(btn.disabled)skeleton();
+}
+$('lang').addEventListener('click',function(){
+  LANG=LANG==='hi'?'en':'hi';
+  try{localStorage.setItem('anksetu-lang',LANG);}catch(e){}
+  applyLang();
+});
 btn.addEventListener('click',load);
+applyLang();
 load();
 })();
 </script>

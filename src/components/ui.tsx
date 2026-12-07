@@ -12,7 +12,7 @@ export function Card({ className, children }: { className?: string; children: Re
   return (
     <div
       className={cn(
-        'rounded-2xl border border-slate-200/90 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-slate-800 dark:bg-slate-900',
+        'min-w-0 rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900',
         className
       )}
     >
@@ -47,16 +47,16 @@ export function Badge({
   children: React.ReactNode;
 }) {
   const styles = {
-    default: 'bg-blue-50 text-gov-blue border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-900',
-    good: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900',
-    bad: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-900',
-    accent: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900',
-    outline: 'bg-transparent text-slate-600 border-slate-300 dark:text-slate-300 dark:border-slate-700',
+    default: 'bg-[#E8EEFA] text-gov-blue dark:bg-[#182744] dark:text-[#8FB0FF]',
+    good: 'bg-[#E2F3EA] text-gov-emerald dark:bg-[#123426] dark:text-[#4CC38A]',
+    bad: 'bg-[#FCE6E3] text-[#B42318] dark:bg-[#3A1A17] dark:text-[#FF8A7A]',
+    accent: 'bg-accent-soft text-accent dark:bg-[#2B1D0B] dark:text-[#FFA347]',
+    outline: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
   };
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap',
+        'inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
         styles[variant],
         className
       )}
@@ -73,18 +73,17 @@ export function Button({
   children,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'accent';
+  variant?: 'primary' | 'secondary' | 'ghost';
   size?: 'sm' | 'md';
 }) {
   const variants = {
-    primary: 'bg-gov-blue text-white hover:bg-gov-navy shadow-sm',
-    accent: 'bg-gov-saffron text-gov-navy hover:bg-amber-400 font-bold shadow-sm',
+    primary: 'bg-gov-blue text-white hover:bg-gov-navy',
     secondary: 'bg-slate-100 text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700',
     ghost: 'bg-transparent text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
   };
   const sizes = {
-    sm: 'px-3 py-1.5 text-xs rounded-lg',
-    md: 'px-4 py-2 text-sm rounded-xl',
+    sm: 'min-h-10 px-3.5 text-sm rounded-lg',
+    md: 'min-h-11 px-4 text-sm rounded-lg',
   };
   return (
     <button
@@ -117,10 +116,10 @@ export function RadixSlider({
   onChange: (v: number) => void;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/50">
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
       <div className="mb-2.5 flex items-center justify-between gap-2 text-xs font-semibold">
         <span className="text-slate-700 dark:text-slate-200">{label}</span>
-        <span className="num rounded-md bg-white px-2 py-0.5 text-gov-blue shadow-sm dark:bg-slate-900 dark:text-blue-300">
+        <span className="num rounded-md bg-white px-2 py-0.5 text-gov-blue dark:bg-slate-900 dark:text-blue-300">
           {(value * 100).toFixed(2)}%
         </span>
       </div>
@@ -135,9 +134,9 @@ export function RadixSlider({
         <SliderPrimitive.Track className="relative h-2 w-full grow overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
           <SliderPrimitive.Range className="absolute h-full bg-gov-blue dark:bg-blue-400" />
         </SliderPrimitive.Track>
-        <SliderPrimitive.Thumb className="block h-4 w-4 cursor-pointer rounded-full border-2 border-gov-blue bg-white shadow-md transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-gov-blue dark:border-blue-400 dark:bg-slate-900" />
+        <SliderPrimitive.Thumb className="block h-4 w-4 cursor-pointer rounded-full border-2 border-gov-blue bg-white focus:outline-none focus:ring-2 focus:ring-gov-blue dark:border-blue-400 dark:bg-slate-900" />
       </SliderPrimitive.Root>
-      <div className="mt-1 flex justify-between text-[10px] text-slate-400 num">
+      <div className="mt-1 flex justify-between text-[10px] text-slate-500 dark:text-slate-400 num">
         <span>{(min * 100).toFixed(2)}%</span>
         <span>{(max * 100).toFixed(2)}%</span>
       </div>
@@ -168,7 +167,7 @@ export const RadixTabsTrigger = ({
   <TabsPrimitive.Trigger
     value={value}
     className={cn(
-      'rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 transition-all data-[state=active]:bg-white data-[state=active]:text-gov-navy data-[state=active]:shadow-sm dark:text-slate-300 dark:data-[state=active]:bg-slate-900 dark:data-[state=active]:text-white',
+      'min-h-10 rounded-lg px-3 text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gov-blue data-[state=active]:bg-white data-[state=active]:text-slate-900 dark:text-slate-300 dark:hover:text-white dark:data-[state=active]:bg-slate-900 dark:data-[state=active]:text-white',
       className
     )}
   >

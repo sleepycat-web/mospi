@@ -3,11 +3,21 @@
 @tailwind utilities;
 
 @layer base {
+  /* Reserve the scrollbar's space on every page so switching tabs never shifts the layout sideways. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     font-family: 'Noto Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
   }
   .num {
-    font-family: 'Noto Sans Mono', ui-monospace, Menlo, monospace;
+    font-family: 'Noto Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Chart gridlines: the light-mode line colour is too bright on dark surfaces. */
+.dark .recharts-cartesian-grid line {
+  stroke: #23314d;
 }

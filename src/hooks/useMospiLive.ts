@@ -16,7 +16,8 @@ export function useMospiLive() {
     async function refresh() {
       try {
         const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 8000);
+        // Matches the 30 s maxDuration of api/data.js on Vercel; a cold MoSPI fetch can take well over 8 s.
+        const t = setTimeout(() => ctrl.abort(), 30000);
         const res = await fetch('/data.json', { cache: 'no-store', signal: ctrl.signal });
         clearTimeout(t);
         if (!res.ok) throw new Error('HTTP ' + res.status);
