@@ -1,0 +1,79 @@
+name: Auto-Apply Patches (patches_by_rana2hin)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "patches_by_rana2hin/*.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-apply-patches-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apply-patches:
+    if: "!contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[auto-patch]')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+        ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Git bot identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Apply pending patches and archive to patches_by_rana2hin/applied
+        id: patcher
+        run: |
+          set -euo pipefail
+          mkdir -p patches_by_rana2hin/applied
+          shopt -s nullglob
+          PATCHES=(patches_by_rana2hin/*.patch)
+
+          if [ ${#PATCHES[@]} -eq 0 ]; then
+            echo "No pending .patch files found in patches_by_rana2hin/."
+            echo "applied_count=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          APPLIED_LIST=()
+          for patch_file in "${PATCHES[@]}"; do
+            fname=$(basename "$patch_file")
+            echo "=== Applying patch: $patch_file ==="
+            if git apply --3way --whitespace=fix "$patch_file"; then
+              mv "$patch_file" "patches_by_rana2hin/applied/$fname"
+              APPLIED_LIST+=("$fname")
+              echo "[OK] Applied and moved $fname -> patches_by_rana2hin/applied/$fname"
+            else
+              echo "::error::Failed to apply patch $patch_file cleanly."
+              exit 1
+            fi
+          done
+
+          echo "applied_count=${#APPLIED_LIST[@]}" >> "$GITHUB_OUTPUT"
+          echo "applied_files=${APPLIED_LIST[*]}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push applied changes
+        if: steps.patcher.outputs.applied_count != '0'
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "[auto-patch] Applied ${APPLIED_FILES}"
+          git push origin HEAD:${{ github.ref_name }}
+        env:
+          APPLIED_FILES: ${{ steps.patcher.outputs.applied_files }}

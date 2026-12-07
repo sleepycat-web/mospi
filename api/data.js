@@ -488,10 +488,63 @@ function peersFrom(cpi, plfsq) {
   return { method: PEER_METHOD, lenses: { prices: peerLens(prices, LENS_NAMES.prices), labour: peerLens(labour, LENS_NAMES.labour) } };
 }
 
+
+// ---------------------------------------------------------------- WPI (Wholesale Price Index)
+// Fetches latest monthly Wholesale Price Index (base 2011-12=100) from api.mospi.gov.in.
+// Returns headline All Commodities plus the 3 major groups (Primary Articles, Fuel & Power, Manufactured Products).
+async function wpiBlock() {
+  const nowY = new Date().getFullYear();
+  const rows = await get('/api/wpi/getWpiData', { year: `${nowY - 1},${nowY}` }, 12);
+  if (!rows.length) return null;
+  const parsed = [];
+  for (const r of rows) {
+    const y = parseInt(r.year || r.Year, 10);
+    const mName = r.month || r.Month || '';
+    const m = mIdx(mName) || parseInt(mName, 10);
+    const idx = num(r.index_value ?? r.index ?? r.value);
+    const inf = num(r.inflation ?? r.inflation_rate ?? r.yoy);
+    const grp = String(r.major_group || r.group || r.commodity || r.item || '').trim();
+    if (!y || !m || m < 1 || m > 12 || !grp) continue;
+    parsed.push({ y, m, ym: y * 100 + m, grp, idx, inf });
+  }
+  if (!parsed.length) return null;
+  const maxYM = Math.max(...parsed.map((x) => x.ym));
+  const latY = Math.floor(maxYM / 100), latM = maxYM % 100;
+  const prevY = latM === 1 ? latY - 1 : latY, prevM = latM === 1 ? 12 : latM - 1;
+  const prevYM = prevY * 100 + prevM;
+  const findRow = (ym, re) => parsed.find((x) => x.ym === ym && re.test(x.grp));
+  const curAll = findRow(maxYM, /all\s*commodit/i);
+  const prvAll = findRow(prevYM, /all\s*commodit/i);
+  if (!curAll || curAll.inf === null) return null;
+  const groups = {};
+  for (const [label, re] of [
+    ['Primary articles', /primary\s*article/i],
+    ['Fuel and power', /fuel\s*(&|and)\s*power/i],
+    ['Manufactured products', /manufactured\s*product/i],
+  ]) {
+    const row = findRow(maxYM, re);
+    if (row && row.inf !== null) groups[label] = r2(row.inf);
+  }
+  if (Object.keys(groups).length < 3) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    source: 'api',
+    asOf: today,
+    rel: today,
+    url: SRC_URL,
+    period: { y: latY, m: latM },
+    data: {
+      headline: [r2(curAll.inf), prvAll && prvAll.inf !== null ? r2(prvAll.inf) : r2(curAll.inf)],
+      index: curAll.idx !== null ? r1(curAll.idx) : 155.0,
+      groups,
+    },
+  };
+}
+
 // ---------------------------------------------------------------- handler
 async function build() {
-  const names = ['cpi', 'iip', 'gdp', 'plfs', 'plfsq'];
-  const results = await Promise.allSettled([cpiBlock(), iipBlock(), gdpBlock(), plfsBlock(), plfsqBlock()]);
+  const names = ['cpi', 'iip', 'gdp', 'plfs', 'plfsq', 'wpi'];
+  const results = await Promise.allSettled([cpiBlock(), iipBlock(), gdpBlock(), plfsBlock(), plfsqBlock(), wpiBlock()]);
   const blocks = {}, errors = {}, skipped = {};
   results.forEach((r, i) => {
     const k = names[i];

@@ -159,3 +159,11 @@ curl http://localhost:3000/data.json
 - **Right place, right time.** Questions about other countries, periods, cities, districts or forecasts are not answered with a nearby figure.
 - **Privacy.** Personal spending entries and feedback stay in the browser.
 - **Bilingual.** Every user-facing string goes through `L('english', 'हिंदी')`.
+
+---
+
+## Extended Modules (`rana2hin` upgrades)
+
+- **Value Study Tab (`screenValue`):** Interactive bilingual dashboard for the 4-sector / 20-company MoSPI Official Statistics Value Assessment (2014–2026), featuring inline SVG 5-stage RMSE progression, 12-quarter rolling holdout trajectories, Clark–West & 3-tier VIF diagnostics, live `Q1 FY2026-27` forecasts, and a Two-Layer Valuation & CFO Monte Carlo simulator. See [VALUE_STUDY_ARCHITECTURE.md](VALUE_STUDY_ARCHITECTURE.md) for full code documentation.
+- **Live WPI Block (`api/data.js` → `wpiBlock`):** Fetches monthly Wholesale Price Index (`All Commodities`, `Primary Articles`, `Fuel & Power`, `Manufactured Products`) from `api.mospi.gov.in` with independent snapshot fallback.
+- **Auto-Apply Patch Pipeline (`.github/workflows/auto-apply-patches.yml`):** Automatically applies any `.patch` file uploaded to `patches_by_rana2hin/` and moves it to `patches_by_rana2hin/applied/`.

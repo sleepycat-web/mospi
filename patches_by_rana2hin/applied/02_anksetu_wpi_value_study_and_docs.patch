@@ -1,0 +1,567 @@
+diff --git a/VALUE_STUDY_ARCHITECTURE.md b/VALUE_STUDY_ARCHITECTURE.md
+new file mode 100644
+index 0000000..b723c4d
+--- /dev/null
++++ b/VALUE_STUDY_ARCHITECTURE.md
+@@ -0,0 +1,38 @@
++# AnkSetu — Value Study, Live WPI & Auto-Patch Code Documentation
++
++This document records the architecture, data structures, and maintenance workflow for the **MoSPI Business Value Study**, **Live WPI Block**, and **Auto-Apply Patch Pipeline** added to `rana2hin/mospi`.
++
++---
++
++## 1. Added Capabilities & File Map
++
++| File | Responsibility |
++| :--- | :--- |
++| `api/data.js` | Added `wpiBlock()` fetching live monthly Wholesale Price Index (`All Commodities`, `Primary Articles`, `Fuel & Power`, `Manufactured Products`) from `api.mospi.gov.in/api/wpi/getWpiData` with independent `Promise.allSettled` isolation. |
++| `index.html` | Added `DATA.wpi` snapshot, `BUILDERS.wpi` validator, `Home` WPI tile, `ansWpi()` / `ansValueStudy()` bilingual Q&A, `Check` WPI verification, `VALUE_STUDY` 4-sector / 20-company 2014–2026 research payload, and `screenValue()` with inline SVG charts + interactive CFO Simulator + CSV audit export. |
++| `fetch.html` | Added live API health rows for `WPI` headline and 3 major groups. |
++| `.github/workflows/auto-apply-patches.yml` | GitHub Actions workflow that automatically applies any `.patch` file uploaded to `patches_by_rana2hin/`, archives it into `patches_by_rana2hin/applied/`, and commits with `[skip ci]`. |
++| `patches_by_rana2hin/` | Drop-in folder for unified `.patch` files (`README.md` + `applied/.gitkeep`). |
++
++---
++
++## 2. `VALUE_STUDY` Embedded Schema (`index.html`)
++
++All numbers in `VALUE_STUDY` are compiled deterministically from the 4 finalized 2014–2026 Master Packages (`FMCG`, `Consumer Durables`, `Automobile`, `Banking`):
++
++- `VALUE_STUDY.meta`: Study-wide metadata (`20` firms, `12` sector-goal models, `11/12` statistically significant on Clark–West `p < 0.05`, Layer 1 error cut `₹12,923.48 Cr/yr` + `₹8,546.53 Cr` GNPA volume, Layer 2 deterministic potential value `₹340.29 Cr/yr` / `₹1,020.89 Cr` 3-year holdout, Monte Carlo 90% band `₹288.21–₹432.24 Cr/yr`, zero MoSPI project-grant cost in CBA).
++- `VALUE_STUDY.sectors[]`: Array of 4 sector objects (`fmcg`, `cd`, `auto`, `bank`), each containing `goals[]` (5-stage progression, 3-tier VIFs, Clark–West `t`/`p`, per-company RMSE/MAE/MAPE, live `Q1 FY2026-27` actual vs `M1`/`M2`, and 12-quarter rolling holdout trajectories) and `val[]` (Layer 1 & Layer 2 valuation + Monte Carlo bounds).
++
++---
++
++## 3. UI & Visualization Functions (`index.html`)
++
++| Function | Purpose |
++| :--- | :--- |
++| `screenValue()` | Renders the bilingual `Value Study` (`मूल्य अध्ययन`) screen with KPI cards, 4-sector scorecard, sector/goal/company selectors, charts, diagnostics, and interactive CFO simulator. |
++| `vsSvgStages(goal)` | Zero-dependency inline SVG horizontal bar chart comparing all 5 econometric stages (`M1` → `FWL Partial Ridge`). |
++| `vsSvgHoldout(ent, unit)` | Zero-dependency inline SVG multi-line chart plotting 12-quarter rolling holdout `Actual` vs. `M1 Baseline` vs. `M2 FWL Partial Ridge`. |
++| `vsSvgMonteCarlo(sec, simYr)` | Inline SVG range plot showing the 5,000-draw Monte Carlo `P5–P50–P95` probability band alongside the live simulated CFO value. |
++| `vsSimCalc(sec, kArr)` | Recomputes Layer 2 potential financial value in real time from fixed Layer 1 error cuts and user-adjusted `k₁/k₂/k₃` sliders. |
++| `buildWpi(b)` | Strict client-side validator for the live `wpi` block from `/data.json`. |
++| `ansWpi()` / `ansValueStudy(q)` | Bilingual Q&A handlers wired into `detect()` and `answerForD()` for the `Ask` screen. |
+diff --git a/api/data.js b/api/data.js
+index 2b4d6ec..f1bac9d 100644
+--- a/api/data.js
++++ b/api/data.js
+@@ -488,10 +488,60 @@ function peersFrom(cpi, plfsq) {
+   return { method: PEER_METHOD, lenses: { prices: peerLens(prices, LENS_NAMES.prices), labour: peerLens(labour, LENS_NAMES.labour) } };
+ }
+ 
++
++// ---------------------------------------------------------------- WPI (Wholesale Price Index)
++// Fetches latest monthly Wholesale Price Index (base 2011-12=100) from api.mospi.gov.in.
++// Returns headline All Commodities plus the 3 major groups (Primary Articles, Fuel & Power, Manufactured Products).
++async function wpiBlock() {
++  const nowY = new Date().getFullYear();
++  const rows = await get('/api/wpi/getWpiData', { year: `${nowY - 1},${nowY}` }, 12);
++  if (!rows.length) return null;
++  const parsed = [];
++  for (const r of rows) {
++    const y = parseInt(r.year || r.Year, 10);
++    const mName = r.month || r.Month || '';
++    const m = mIdx(mName) || parseInt(mName, 10);
++    const idx = num(r.index_value ?? r.index ?? r.value);
++    const inf = num(r.inflation ?? r.inflation_rate ?? r.yoy);
++    const grp = String(r.major_group || r.group || r.commodity || r.item || '').trim();
++    if (!y || !m || m < 1 || m > 12 || !grp) continue;
++    parsed.push({ y, m, ym: y * 100 + m, grp, idx, inf });
++  }
++  if (!parsed.length) return null;
++  const maxYM = Math.max(...parsed.map((x) => x.ym));
++  const latY = Math.floor(maxYM / 100), latM = maxYM % 100;
++  const prevY = latM === 1 ? latY - 1 : latY, prevM = latM === 1 ? 12 : latM - 1;
++  const prevYM = prevY * 100 + prevM;
++  const findRow = (ym, re) => parsed.find((x) => x.ym === ym && re.test(x.grp));
++  const curAll = findRow(maxYM, /all\s*commodit/i);
++  const prvAll = findRow(prevYM, /all\s*commodit/i);
++  if (!curAll || curAll.inf === null) return null;
++  const groups = {};
++  for (const [label, re] of [
++    ['Primary articles', /primary\s*article/i],
++    ['Fuel and power', /fuel\s*(&|and)\s*power/i],
++    ['Manufactured products', /manufactured\s*product/i],
++  ]) {
++    const row = findRow(maxYM, re);
++    if (row && row.inf !== null) groups[label] = r2(row.inf);
++  }
++  if (Object.keys(groups).length < 3) return null;
++  return {
++    source: 'api',
++    period: { y: latY, m: latM },
++    release: { date: new Date().toISOString().slice(0, 10), status: { en: 'Provisional (DPIIT / MoSPI API)', hi: 'अनंतिम (DPIIT / MoSPI API)' }, url: SRC_URL },
++    data: {
++      headline: [r2(curAll.inf), prvAll && prvAll.inf !== null ? r2(prvAll.inf) : r2(curAll.inf)],
++      index: curAll.idx !== null ? r1(curAll.idx) : 155.0,
++      groups,
++    },
++  };
++}
++
+ // ---------------------------------------------------------------- handler
+ async function build() {
+-  const names = ['cpi', 'iip', 'gdp', 'plfs', 'plfsq'];
+-  const results = await Promise.allSettled([cpiBlock(), iipBlock(), gdpBlock(), plfsBlock(), plfsqBlock()]);
++  const names = ['cpi', 'iip', 'gdp', 'plfs', 'plfsq', 'wpi'];
++  const results = await Promise.allSettled([cpiBlock(), iipBlock(), gdpBlock(), plfsBlock(), plfsqBlock(), wpiBlock()]);
+   const blocks = {}, errors = {}, skipped = {};
+   results.forEach((r, i) => {
+     const k = names[i];
+diff --git a/data-inventory.md b/data-inventory.md
+index 2bc79dd..e0cfe1f 100644
+--- a/data-inventory.md
++++ b/data-inventory.md
+@@ -74,3 +74,12 @@ curl -s http://localhost:3000/data.json | python3 -m json.tool | less
+ - `errors` shows a block that failed entirely.
+ - `skipped` lists optional parts that were dropped (for example `items` or `groups`) while the rest of the block was still sent.
+ - In the app, the sidebar dot is green when live data was applied. The Sources screen lists every block and any the app rejected.
++
++---
++
++## 4. Extended Modules (`rana2hin` upgrades)
++
++| Data | Source / Endpoint | App Field | Notes |
++|---|---|---|---|
++| ✅ Wholesale Price Index (WPI) headline & 3 major groups | `wpi/getWpiData` (`api/data.js`) | `DATA.wpi` | Live with snapshot fallback if endpoint is unavailable |
++| 🟡 4-Sector MoSPI Business Value Study (20 companies, 2014–2026) | Compiled from audited sector master JSONs | `VALUE_STUDY` | Clearly labelled *Research Model*; updated when sector pipelines are re-run |
+diff --git a/documentation.md b/documentation.md
+index b4bf581..f589beb 100644
+--- a/documentation.md
++++ b/documentation.md
+@@ -159,3 +159,11 @@ curl http://localhost:3000/data.json
+ - **Right place, right time.** Questions about other countries, periods, cities, districts or forecasts are not answered with a nearby figure.
+ - **Privacy.** Personal spending entries and feedback stay in the browser.
+ - **Bilingual.** Every user-facing string goes through `L('english', 'हिंदी')`.
++
++---
++
++## Extended Modules (`rana2hin` upgrades)
++
++- **Value Study Tab (`screenValue`):** Interactive bilingual dashboard for the 4-sector / 20-company MoSPI Official Statistics Value Assessment (2014–2026), featuring inline SVG 5-stage RMSE progression, 12-quarter rolling holdout trajectories, Clark–West & 3-tier VIF diagnostics, live `Q1 FY2026-27` forecasts, and a Two-Layer Valuation & CFO Monte Carlo simulator. See [VALUE_STUDY_ARCHITECTURE.md](VALUE_STUDY_ARCHITECTURE.md) for full code documentation.
++- **Live WPI Block (`api/data.js` → `wpiBlock`):** Fetches monthly Wholesale Price Index (`All Commodities`, `Primary Articles`, `Fuel & Power`, `Manufactured Products`) from `api.mospi.gov.in` with independent snapshot fallback.
++- **Auto-Apply Patch Pipeline (`.github/workflows/auto-apply-patches.yml`):** Automatically applies any `.patch` file uploaded to `patches_by_rana2hin/` and moves it to `patches_by_rana2hin/applied/`.
+diff --git a/fetch.html b/fetch.html
+index 67f6bc5..47e0e77 100644
+--- a/fetch.html
++++ b/fetch.html
+@@ -114,6 +114,8 @@ var ROWS=[
+   ['GDP by 8 industries','gdp',function(b){return b.industry&&Object.keys(b.industry).length+' industries';},'nas/getNASData · 1, 21'],
+   ['Unemployment rate (monthly)','plfs',function(b){return b.data&&'All India '+b.data.ur.all[0]+'%';},'plfs/getData · monthly'],
+   ['Labour force participation & worker ratio (monthly)','plfs',function(b){return b.data&&'LFPR '+b.data.lfpr.all[0]+'%, WPR '+b.data.wpr.all[0]+'%';},'plfs/getData · monthly'],
++  ['Wholesale inflation (WPI headline, index)','wpi',function(b){return b.data&&b.data.headline&&'All Commodities '+b.data.headline[0]+'%, index '+b.data.index;},'wpi/getWpiData · All Commodities'],
++  ['WPI 3 major groups (Primary, Fuel, Mfg)','wpi',function(b){return b.data&&b.data.groups&&Object.keys(b.data.groups).length+' groups';},'wpi/getWpiData · major groups'],
+   ['State jobs figures (quarterly)','plfsq',function(b){return b.states&&Object.keys(b.states.lfpr).length+' states, India LFPR '+b.india.lfpr[2]+'%';},'plfs/getData · quarterly bulletin'],
+   ['"States like X" groupings','peers',null,'computed in api/data.js (k-means)']
+ ];
+diff --git a/index.html b/index.html
+index e2547a0..7faa46b 100644
+--- a/index.html
++++ b/index.html
+@@ -297,6 +297,29 @@ input[type=text],input[type=number],textarea,select{border-radius:8px}
+   .mark .dev{display:none}
+   .htools #clk,.htools .fs{display:none}
+ }
++
++/* --- Value Study & SVG Charts (added by rana2hin) --- */
++.vs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}
++.vs-kpi{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
++.vs-kpi .k{font-size:12px;color:var(--muted);font-weight:600}
++.vs-kpi .v{font-family:var(--f-mono);font-size:22px;font-weight:700;color:var(--brand);margin-top:2px}
++.vs-kpi .s{font-size:11.5px;color:var(--muted);margin-top:2px}
++.vs-tbl-wrap{overflow-x:auto;margin:10px 0}
++.vs-tbl{width:100%;border-collapse:collapse;font-size:13px}
++.vs-tbl th,.vs-tbl td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
++.vs-tbl th:first-child,.vs-tbl td:first-child{text-align:left;white-space:normal}
++.vs-tbl th{font-size:11.5px;color:var(--muted);font-weight:700;background:var(--surface-2)}
++.vs-tbl tr.vs-sel{background:var(--accent-soft)}
++.vs-badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
++.vs-sig{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;font-weight:700;background:rgba(23,114,74,.14);color:var(--good)}
++.vs-ns{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;font-weight:700;background:var(--surface-2);color:var(--muted)}
++.vs-svg{width:100%;height:auto;display:block;margin:8px 0}
++.vs-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0}
++.vs-sl{background:var(--surface-2);border-radius:8px;padding:10px 12px}
++.vs-sl label{display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:4px}
++.vs-sl input[type=range]{width:100%;accent-color:var(--brand)}
++.vs-note{font-size:12.5px;color:var(--muted);border-left:3px solid var(--accent);padding:6px 10px;background:var(--surface-2);border-radius:0 6px 6px 0;margin:10px 0}
++
+ </style>
+ 
+ <div id="app"></div>
+@@ -314,7 +337,7 @@ input[type=text],input[type=number],textarea,select{border-radius:8px}
+    Every month, quarter and year label in the app is built from PD, so a data refresh can never leave the old month's name
+    next to the new numbers. PD.<key> = { y, m } for monthly series (m = month 1-12 of the latest figure; the previous figure is the month before)
+    and { fy, q } for quarterly ones (fy = first calendar year of the financial year, q = 1..4).  c=CPI, i=IIP, p=PLFS monthly, g=GDP, q=PLFS quarterly. */
+-var PD={c:{y:2026,m:9},i:{y:2026,m:8},p:{y:2026,m:9},g:{fy:2026,q:1},q:{fy:2026,q:1},
++var PD={c:{y:2026,m:9},i:{y:2026,m:8},p:{y:2026,m:9},g:{fy:2026,q:1},q:{fy:2026,q:1},w:{y:2026,m:9},
+   cd:{y:2026,m:9},cf:{y:2026,m:9},ci:{y:2026,m:9},cs:{y:2026,m:9},ig:{y:2026,m:8},gi:{fy:2026,q:1}};   /* cd=CPI groups, ci=CPI items, cs=CPI by state, ig=IIP industry groups, gi=GDP by industry: each can lag its parent if the API does not supply it */
+ var PMN={en:['January','February','March','April','May','June','July','August','September','October','November','December'],hi:['जनवरी','फ़रवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर']};
+ var PMS={en:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],hi:['जन॰','फ़र॰','मार्च','अप्रैल','मई','जून','जुल॰','अग॰','सित॰','अक्टू॰','नव॰','दिस॰']};
+@@ -381,11 +404,22 @@ var SRC={
+        url:'https://www.mospi.gov.in/uploads/latestReleases/latest_release_1792060004197_6c3ba64d-1853-4b3d-98fb-d750d5ec8a5d_Monthly_Press_note_PLFS_Sep_2026.pdf'},
+   plfsq:{name:{en:'PLFS quarterly bulletin, state tables',hi:'PLFS तिमाही बुलेटिन, राज्य तालिकाएँ'},
+        period:{en:'',hi:''},rel:'2026-08-10',status:{en:'CWS, age 15+, rural and urban',hi:'CWS, आयु 15+, ग्रामीण और शहरी'},
+-       url:'https://www.mospi.gov.in/uploads/publications_reports/publications_reports1786356638461_03375143-dcda-4a2e-89bf-036a8c7a87fc_PLFS_QB_April_June_2026.pdf'}
++       url:'https://www.mospi.gov.in/uploads/publications_reports/publications_reports1786356638461_03375143-dcda-4a2e-89bf-036a8c7a87fc_PLFS_QB_April_June_2026.pdf'},
++  wpi:{name:{en:'Wholesale Price Index (WPI), base 2011-12=100',hi:'थोक मूल्य सूचकांक (WPI), आधार 2011-12=100'},
++       period:{en:'',hi:''},rel:'2026-10-14',status:{en:'Provisional (DPIIT / MoSPI)',hi:'अनंतिम (DPIIT / MoSPI)'},
++       url:'https://eaindustry.nic.in/'}
+ };
+ var PORTAL='https://esankhyiki.mospi.gov.in';
+ 
+ var DATA={
++  wpi:{
++    headline:[1.84,1.31],index:154.8,
++    groups:[
++      {en:'Primary articles',hi:'प्राथमिक वस्तुएँ',v:3.42},
++      {en:'Fuel and power',hi:'ईंधन और बिजली',v:-1.65},
++      {en:'Manufactured products',hi:'विनिर्मित उत्पाद',v:1.58}
++    ]
++  },
+   cpi:{
+     headline:{all:[5.54,4.83],rural:[6.08,5.24],urban:[4.88,4.31]},   /* [Sep 2026 provisional, Aug 2026 final] */
+     food:{all:[7.74,5.97],rural:[8.06,6.17],urban:[7.18,5.64]},
+@@ -573,12 +607,14 @@ function syncSrc(){
+   SRC.plfs.period={en:PE('p','full'),hi:PH('p','full')};
+   SRC.gdp.period={en:PE('g','qr')+' ('+PE('g','qof')+')',hi:PH('g','qr')+' ('+PH('g','qof')+')'};
+   SRC.plfsq.period={en:PE('q','qr'),hi:PH('q','qr')};
++  if(SRC.wpi)SRC.wpi.period={en:PE('w','full'),hi:PH('w','full')};
+   IND.cpi.per={en:PE('cs','full')+', provisional',hi:PH('cs','full')+', अनंतिम'};
+   ['lfpr','lfprF','wpr'].forEach(function(k){IND[k].per={en:PE('q','qr'),hi:PH('q','qr')};});
+ }
+ syncSrc();
+ 
+-var state={lang:'en',tab:'home',area:'all',geo:'urban',spend:{},askQ:'',askHtml:'',askMiss:false,chkText:'',chkHtml:'',stInd:'cpi',stSec:'all',stSel:null,mxSort:'cpi',homeSt:'IN',homeSec:'all',indView:'gva',olInd:'gdp',olSc:'central'};
++var VALUE_STUDY={"meta":{"grant":"MoSPI Official Statistics Value Assessment Grant (Asian Business School)","pi":"Dr. Sarmistha Sarma & Dr. Shweta Batra","window":"2014–2026 Full Parity | 12Q Rolling Holdout (Q1 FY2023-24 – Q4 FY2025-26) + Live Q1 FY2026-27","firms":20,"models":12,"sig":11,"l1Yr":12923.48,"l1Gnpa":8546.53,"detYr":340.29,"det3Yr":1020.89,"p5Yr":288.21,"p95Yr":432.24},"sectors":[{"id":"fmcg","en":"FMCG","hi":"एफएमसीजी","isBank":false,"rows":245,"l1Yr":529.72,"l1Gnpa":0.0,"detYr":17.69,"det3Yr":53.07,"p5":15.12,"p50":18.54,"p95":22.21,"ch":["Inventory / Safety Stock","Procurement Hedging","Margin Protection"],"kb":[0.03,0.035,0.02],"kr":[[0.0175,0.0475],[0.02,0.055],[0.01,0.035]],"goals":[{"id":"Goal1_Net_Sales","lbl":"Goal 1: Net Sales (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":678.7927,"m2r":672.9568,"rg":0.86,"m1m":432.2375,"m2m":430.1254,"mg":0.49,"m1mp":5.53,"m2mp":5.44,"m1wp":4.88,"m2wp":4.86,"r21":98.77,"r22":98.8,"cwt":0.62,"cwp":0.267678,"wr":4,"wm":3,"st":[678.7927,704.2866,727.9599,1011.8186,672.9568],"z2":["CPI_lag2","CPI_Rural_lag4_x_Sales4","Rural_Wages_lag4_x_Sales4"],"vr":[1.06,2.11,2.06],"vj":[1.16,8.02,2.42],"vo":[1.1,1.21,1.13],"ents":[{"c":"BRITANNIA","n":"Britannia Industries Ltd.","m1r":237.79,"m2r":224.37,"rg":5.64,"m1m":208.27,"m2m":191.24,"mg":8.18,"m1p":4.87,"m2p":4.45,"la":4833.5,"l1":4457.25,"l2":4253.98,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[3870.63,4288.85,4102.36,3924.24,4094.44,4500.84,4418.13,4282.51,4452.74,4664.51,4775.53,4553.04],"p1":[3694.47,4034.93,4323.12,4033.24,3698.34,4115.94,4556.27,4640.12,4315.6,4671.48,4636.12,4732.16],"p2":[3760.13,4072.58,4294.02,4062.22,3698.94,4110.17,4529.54,4575.56,4322.96,4620.23,4525.25,4576.58]},{"c":"DABUR","n":"Dabur India Ltd.","m1r":219.09,"m2r":211.93,"rg":3.27,"m1m":190.86,"m2m":183.85,"mg":3.67,"m1p":8.31,"m2p":7.95,"la":2687.34,"l1":2273.15,"l2":2107.16,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2347.38,2334.4,2414.36,2039.46,2514.16,2143.58,2448.26,1964.71,2469.51,2234.77,2547.39,2131.71],"p1":[2441.44,2382.81,2497.3,2136.55,2135.7,2435.08,2610.5,2179.64,2116.89,2527.03,2407.06,2267.18],"p2":[2470.79,2417.22,2474.96,2180.69,2145.98,2436.43,2589.3,2151.19,2152.61,2484.83,2314.52,2141.51]},{"c":"HUL","n":"Hindustan Unilever Ltd.","m1r":384.01,"m2r":383.41,"rg":0.16,"m1m":330.83,"m2m":331.13,"mg":-0.09,"m1p":2.17,"m2p":2.17,"la":16657.0,"l1":15888.57,"l2":15554.65,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[15148.0,15276.0,15188.0,14857.0,15339.0,15508.0,15146.0,15214.0,15174.0,15263.0,15805.0,15733.0],"p1":[15399.44,15482.71,15660.52,15509.39,14976.42,15610.73,15810.03,15325.38,15398.28,15777.28,15497.46,15833.12],"p2":[15537.08,15514.84,15592.84,15488.04,14900.68,15553.67,15753.01,15241.04,15392.64,15691.9,15374.31,15619.51]},{"c":"ITC","n":"ITC Ltd.","m1r":1382.35,"m2r":1359.31,"rg":1.67,"m1m":1115.12,"m2m":1102.69,"mg":1.11,"m1p":6.47,"m2p":6.39,"la":16907.6,"l1":17874.63,"l2":17519.25,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[15828.2,16550.07,15695.74,15733.6,16373.37,18649.12,17052.82,17248.7,19749.91,18021.25,18091.81,16050.47],"p1":[17327.66,16444.23,16847.77,16422.99,15897.59,17283.98,18066.06,17379.47,17371.97,20307.7,18007.7,18251.72],"p2":[17525.6,16490.58,16787.16,16409.56,15825.59,17196.27,17995.82,17270.72,17351.87,20181.37,17876.44,18019.26]},{"c":"NESTLE","n":"Nestlé India Ltd.","m1r":375.35,"m2r":417.58,"rg":-11.25,"m1m":316.11,"m2m":341.72,"mg":-8.1,"m1p":5.84,"m2p":6.24,"la":6378.18,"l1":6458.1,"l2":6200.16,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[4658.53,5036.82,4600.42,5267.59,4813.95,5104.0,4779.73,5503.88,5096.16,5643.61,5667.04,6747.79],"p1":[4920.55,4859.11,4841.12,4931.77,5138.84,4926.85,4957.2,5187.52,5514.66,5361.5,5522.12,5812.11],"p2":[4958.25,4887.4,4812.14,4943.41,5109.38,4912.32,4935.71,5131.61,5504.8,5307.17,5404.93,5654.81]}]},{"id":"Goal2_Raw_Materials","lbl":"Goal 2: Raw Material & Spares (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":218.4241,"m2r":206.899,"rg":5.28,"m1m":162.2507,"m2m":151.0099,"mg":6.93,"m1mp":6.1,"m2mp":5.69,"m1wp":5.23,"m2wp":4.87,"r21":98.6,"r22":98.75,"cwt":2.49,"cwp":0.007779,"wr":4,"wm":4,"st":[218.4241,206.6702,219.722,435.0259,206.899],"z2":["USD_INR_Fixed_lag4","WPI_Edible_Oil_lag1","WPI_Plastic_lag1"],"vr":[1.08,2.39,2.32],"vj":[1.13,2.43,2.51],"vo":[1.06,2.28,2.22],"ents":[{"c":"BRITANNIA","n":"Britannia Industries Ltd.","m1r":120.56,"m2r":127.95,"rg":-6.13,"m1m":104.41,"m2m":109.57,"mg":-4.94,"m1p":4.94,"m2p":5.23,"la":2470.68,"l1":2238.62,"l2":2256.41,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1789.94,1987.69,1843.5,1773.61,1922.74,2264.65,2295.22,2126.03,2250.47,2298.4,2321.22,2175.59],"p1":[1757.94,1921.71,1912.82,1867.21,1779.15,2021.5,2148.42,2160.1,2084.86,2358.68,2255.53,2308.48],"p2":[1683.74,1796.25,1819.34,1795.75,1750.81,2028.79,2172.32,2219.13,2161.45,2419.5,2309.87,2301.24]},{"c":"DABUR","n":"Dabur India Ltd.","m1r":98.93,"m2r":95.93,"rg":3.03,"m1m":81.57,"m2m":74.57,"mg":8.59,"m1p":9.71,"m2p":8.99,"la":1057.99,"l1":931.28,"l2":929.3,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[871.37,858.47,791.04,779.37,859.59,844.02,781.8,785.33,920.05,835.6,917.66,881.61],"p1":[878.18,977.74,822.07,914.36,838.63,1004.81,807.19,869.4,841.89,1011.63,808.92,914.21],"p2":[821.12,851.35,726.46,846.86,801.38,987.95,825.62,931.52,912.51,1048.41,839.03,895.83]},{"c":"HUL","n":"Hindustan Unilever Ltd.","m1r":364.2,"m2r":333.68,"rg":8.38,"m1m":290.35,"m2m":259.32,"mg":10.69,"m1p":6.57,"m2p":5.89,"la":4662.0,"l1":4757.79,"l2":4772.01,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[4471.0,4412.0,4600.0,4308.0,4478.0,4598.0,4231.0,4335.0,4759.0,5103.0,4300.0,4564.0],"p1":[4917.17,4983.44,4662.05,4793.82,4515.01,4714.23,4734.49,4401.09,4500.91,4923.97,4968.32,4473.54],"p2":[4826.11,4862.92,4587.34,4728.7,4486.04,4699.76,4771.39,4464.27,4577.82,4966.96,4969.03,4457.23]},{"c":"ITC","n":"ITC Ltd.","m1r":241.41,"m2r":240.91,"rg":0.21,"m1m":206.15,"m2m":199.92,"mg":3.02,"m1p":3.53,"m2p":3.43,"la":6826.87,"l1":6456.53,"l2":6492.52,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[4928.8,5371.34,5546.96,5321.82,5351.91,6030.95,5938.51,6118.75,6171.1,6457.37,6730.29,6528.21],"p1":[5173.37,5130.08,5342.13,5466.52,5257.64,5483.62,6115.81,5934.67,6093.89,6491.33,6460.82,6783.07],"p2":[5072.87,5000.06,5261.18,5417.93,5252.86,5530.63,6181.24,6029.87,6175.74,6553.51,6507.0,6774.96]},{"c":"NESTLE","n":"Nestlé India Ltd.","m1r":152.64,"m2r":138.14,"rg":9.5,"m1m":128.77,"m2m":111.67,"mg":13.28,"m1p":5.74,"m2p":4.92,"la":2686.63,"l1":2702.6,"l2":2682.31,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1977.46,1917.33,1977.51,2161.93,1943.22,2025.24,2075.82,2345.87,2153.25,2402.27,2459.34,2811.95],"p1":[2108.37,2070.96,1974.52,2022.4,2122.93,2051.25,2056.29,2106.21,2276.27,2266.26,2355.1,2522.0],"p2":[2027.33,1942.55,1890.86,1975.84,2089.87,2048.25,2093.11,2195.26,2340.32,2310.63,2382.39,2512.94]}]},{"id":"Goal3_Operating_Margin","lbl":"Goal 3: Operating Profit Margin (%)","u":"% of Net Sales","lam":20.0,"m1r":1.8271,"m2r":1.6899,"rg":7.51,"m1m":1.3321,"m2m":1.1897,"mg":10.69,"m1mp":5.83,"m2mp":5.2,"m1wp":5.55,"m2wp":4.95,"r21":92.14,"r22":93.28,"cwt":3.32,"cwp":0.000774,"wr":5,"wm":5,"st":[1.8271,1.76,1.7479,1.7394,1.6899],"z2":["PFCE_lag2","CPI_lag1","WPI_Chemicals_lag2","WPI_Fuel_Power_lag4","USD_INR_Fixed_lag4"],"vr":[1.54,1.07,2.41,1.61,1.17],"vj":[1.73,1.11,3.17,1.71,1.24],"vo":[1.58,1.04,2.32,1.46,1.22],"ents":[{"c":"BRITANNIA","n":"Britannia Industries Ltd.","m1r":1.43,"m2r":1.35,"rg":5.96,"m1m":1.12,"m2m":1.04,"mg":7.49,"m1p":6.1,"m2p":5.65,"la":16.81,"l1":16.62,"l2":16.55,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[17.22,19.61,19.26,19.63,17.19,16.58,18.34,18.18,16.18,19.6,19.57,18.04],"p1":[16.42,17.22,18.55,19.25,17.7,18.98,17.79,17.96,16.9,16.78,17.93,18.37],"p2":[17.49,18.61,19.73,20.09,17.7,19.04,17.75,17.39,16.71,16.61,17.69,18.56]},{"c":"DABUR","n":"Dabur India Ltd.","m1r":2.04,"m2r":2.01,"rg":1.49,"m1m":1.66,"m2m":1.47,"mg":11.04,"m1p":9.62,"m2p":8.76,"la":19.94,"l1":19.02,"l2":19.35,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[19.7,21.79,22.01,16.5,19.77,18.81,21.34,14.47,19.65,18.97,21.8,14.85],"p1":[18.52,20.83,21.17,19.14,19.26,21.45,20.21,18.84,18.26,19.09,20.81,17.94],"p2":[19.92,22.25,22.39,19.92,19.65,21.46,20.26,18.44,18.54,18.83,20.92,18.1]},{"c":"HUL","n":"Hindustan Unilever Ltd.","m1r":0.75,"m2r":0.71,"rg":4.75,"m1m":0.6,"m2m":0.58,"mg":3.39,"m1p":2.56,"m2p":2.49,"la":22.62,"l1":22.27,"l2":22.11,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[23.24,24.18,23.31,23.12,23.51,23.52,23.53,22.78,22.93,23.71,23.03,23.68],"p1":[22.04,22.9,23.19,22.84,22.65,23.76,22.8,22.77,22.69,22.67,22.82,22.65],"p2":[23.27,24.25,24.39,23.66,22.66,23.63,22.6,22.33,22.6,22.33,22.63,22.86]},{"c":"ITC","n":"ITC Ltd.","m1r":2.78,"m2r":2.61,"rg":6.4,"m1m":2.02,"m2m":2.0,"mg":0.58,"m1p":5.59,"m2p":5.58,"la":26.7,"l1":34.39,"l2":34.27,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[39.49,36.51,36.57,37.13,37.17,32.83,34.18,34.71,31.7,34.69,34.66,40.04],"p1":[34.17,36.41,36.85,36.22,37.12,36.11,35.14,35.56,35.55,32.64,33.74,34.43],"p2":[35.29,37.62,38.09,37.0,37.09,35.9,34.99,35.23,35.48,32.3,33.6,34.68]},{"c":"NESTLE","n":"Nestlé India Ltd.","m1r":1.47,"m2r":1.05,"rg":28.18,"m1m":1.26,"m2m":0.85,"mg":32.69,"m1p":5.27,"m2p":3.54,"la":24.12,"l1":22.68,"l2":22.43,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[22.66,24.38,24.12,25.63,23.15,22.88,23.07,25.22,21.59,21.91,21.19,26.25],"p1":[21.03,22.38,23.04,23.13,22.92,23.9,23.11,23.85,22.76,22.43,22.42,23.89],"p2":[22.28,23.74,24.19,24.01,22.76,23.85,22.99,23.5,22.48,22.25,22.32,24.28]}]}],"val":[{"c":"HUL","n":"Hindustan Unilever Ltd.","l1a":0.0,"l1b":31.03,"l1c":3.12,"c1":0.0,"c2":4.96,"c3":0.25,"yr":5.21,"y3":15.64},{"c":"ITC","n":"ITC Ltd.","l1a":12.43,"l1b":6.23,"l1c":2.0,"c1":1.74,"c2":1.0,"c3":0.16,"yr":2.9,"y3":8.69},{"c":"NESTLE","n":"Nestlé India Ltd.","l1a":0.0,"l1b":17.09,"l1c":21.64,"c1":0.0,"c2":2.74,"c3":1.73,"yr":4.47,"y3":13.4},{"c":"BRITANNIA","n":"Britannia Industries Ltd.","l1a":17.03,"l1b":0.0,"l1c":3.64,"c1":2.38,"c2":0.0,"c3":0.29,"yr":2.67,"y3":8.02},{"c":"DABUR","n":"Dabur India Ltd.","l1a":7.01,"l1b":7.0,"l1c":4.21,"c1":0.98,"c2":1.12,"c3":0.34,"yr":2.44,"y3":7.31}]},{"id":"cd","en":"Consumer Durables","hi":"कंज्यूमर ड्यूरेबल्स","isBank":false,"rows":245,"l1Yr":442.16,"l1Gnpa":0.0,"detYr":15.74,"det3Yr":47.23,"p5":13.35,"p50":16.45,"p95":19.83,"ch":["Inventory Scheduling","Commodity Procurement","Treasury / Margin"],"kb":[0.03,0.035,0.02],"kr":[[0.0175,0.0475],[0.02,0.055],[0.01,0.035]],"goals":[{"id":"Goal1_Net_Sales","lbl":"Goal 1: Net Sales (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":413.8193,"m2r":388.0906,"rg":6.22,"m1m":301.0968,"m2m":292.4773,"mg":2.86,"m1mp":13.9,"m2mp":13.57,"m1wp":11.39,"m2wp":11.06,"r21":92.98,"r22":93.83,"cwt":2.27,"cwp":0.013462,"wr":4,"wm":5,"st":[413.8193,460.8297,410.9735,488.4698,388.0906],"z2":["IIP_Infra_Cons_lag1_x_SalesL4","Clean_GVA_Cons_lag1_x_SalesL4","Clean_IMD_Temp_Anomaly_C_lag4_x_SalesL4"],"vr":[17.01,17.41,1.16],"vj":[17.91,19.04,2.16],"vo":[14.34,14.33,1.01],"ents":[{"c":"BLUE_STAR","n":"Blue Star Ltd.","m1r":307.94,"m2r":296.34,"rg":3.77,"m1m":230.87,"m2m":222.86,"mg":3.47,"m1p":8.4,"m2p":7.94,"la":3198.27,"l1":3295.25,"l2":3452.08,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2080.64,1740.86,2054.86,3122.52,2713.53,2126.0,2681.52,3804.7,2846.63,2294.52,2775.2,3862.88],"p1":[2254.87,1738.8,1807.75,2547.64,2677.14,2217.91,2310.33,3399.74,3444.36,2503.42,2776.97,3922.19],"p2":[2224.86,1756.91,1828.58,2532.12,2718.81,2143.41,2198.76,3423.36,3305.35,2431.52,2698.6,3724.63]},{"c":"GODREJ","n":"Godrej Industries Ltd.","m1r":221.84,"m2r":231.77,"rg":-4.48,"m1m":189.93,"m2m":188.79,"mg":0.6,"m1p":21.31,"m2p":21.55,"la":1289.45,"l1":1100.08,"l2":1147.05,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[767.64,818.87,746.99,684.22,986.45,1075.46,1022.89,1086.41,1018.29,1330.26,1226.97,1233.63],"p1":[1025.76,1080.29,1069.08,1019.42,727.58,816.25,976.87,1038.01,1063.19,1038.59,1272.09,1341.82],"p2":[1031.43,1145.3,1099.5,1014.73,755.0,805.53,928.66,1025.48,1012.44,1021.07,1229.75,1251.53]},{"c":"HAVELLS","n":"Havells India Ltd.","m1r":509.55,"m2r":459.97,"rg":9.73,"m1m":384.2,"m2m":366.79,"mg":4.53,"m1p":7.42,"m2p":7.04,"la":6509.97,"l1":6190.1,"l2":6507.79,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[4823.7,3891.24,4400.62,5434.34,5798.11,4532.99,4882.5,6532.21,5437.81,4766.63,5573.44,6687.68],"p1":[4876.14,4438.35,4320.74,5102.92,5440.45,5035.45,4887.42,5882.84,6722.41,5120.28,5249.45,6810.57],"p2":[4827.17,4501.98,4378.06,5064.46,5578.57,4862.27,4649.11,5912.84,6475.97,4969.03,5070.9,6437.52]},{"c":"VOLTAS","n":"Voltas Ltd.","m1r":642.94,"m2r":607.57,"rg":5.5,"m1m":562.01,"m2m":551.48,"mg":1.87,"m1p":24.54,"m2p":23.67,"la":4000.63,"l1":3398.97,"l2":3562.12,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2699.25,1344.32,1587.5,3056.56,3920.26,1705.28,2035.09,3634.91,3081.4,1440.91,2230.26,3785.01],"p1":[2516.02,1979.02,1470.15,2191.62,2946.57,2439.91,1794.08,3069.56,4122.57,2237.77,1972.28,3451.75],"p2":[2508.44,1966.6,1475.59,2176.55,3024.58,2294.72,1694.62,3102.84,3972.11,2129.17,1891.02,3248.19]},{"c":"WHIRLPOOL","n":"Whirlpool of India Ltd.","m1r":197.95,"m2r":175.56,"rg":11.31,"m1m":138.47,"m2m":132.47,"mg":4.33,"m1p":7.83,"m2p":7.63,"la":2582.42,"l1":2297.57,"l2":2444.52,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1922.85,1400.02,1397.79,1612.01,2383.7,1582.08,1564.95,1890.07,2317.47,1502.15,1624.13,2030.05],"p1":[1867.88,1664.44,1331.67,1647.94,1893.28,1776.67,1571.19,1798.96,2427.47,1803.88,1619.64,2071.65],"p2":[1867.0,1688.28,1333.48,1640.16,1960.19,1705.2,1482.0,1795.54,2342.35,1730.59,1545.6,1932.99]}]},{"id":"Goal2_Raw_Materials","lbl":"Goal 2: Raw Materials, Stores & Spares (₹ Cr)","u":"₹ Crore","lam":35.0,"m1r":205.5863,"m2r":196.8748,"rg":4.24,"m1m":166.2805,"m2m":157.3884,"mg":5.35,"m1mp":13.67,"m2mp":12.34,"m1wp":11.35,"m2wp":10.74,"r21":93.6,"r22":94.13,"cwt":2.4,"cwp":0.009899,"wr":4,"wm":4,"st":[205.5863,217.5287,203.5898,228.1561,196.8748],"z2":["GVA_Mfg_lag4_x_RML4","WPI_Comp_Electronic_lag2_x_RML1","IIP_CD_lag1_x_RML1","WPI_Rubber_Plastic_lag1","WPI_Basic_Metals_lag1"],"vr":[1.59,1.55,1.22,3.48,3.26],"vj":[1.68,2.18,1.37,3.76,3.52],"vo":[1.36,1.31,1.17,3.32,3.24],"ents":[{"c":"BLUE_STAR","n":"Blue Star Ltd.","m1r":184.95,"m2r":176.17,"rg":4.75,"m1m":168.34,"m2m":150.2,"mg":10.78,"m1p":10.96,"m2p":9.44,"la":1699.25,"l1":1907.62,"l2":1901.21,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1141.7,1056.19,1376.5,1839.57,1351.66,1373.6,1709.13,2159.21,1669.78,1566.88,1811.75,2007.94],"p1":[1379.02,1149.76,1174.0,1575.84,1577.92,1298.13,1463.37,1993.98,1877.15,1623.13,1771.0,2213.89],"p2":[1264.85,1011.42,1099.55,1517.69,1518.77,1316.82,1478.72,2019.2,1834.59,1555.56,1744.97,2206.31]},{"c":"GODREJ","n":"Godrej Industries Ltd.","m1r":140.04,"m2r":125.03,"rg":10.71,"m1m":124.32,"m2m":111.57,"mg":10.26,"m1p":21.86,"m2p":18.78,"la":872.25,"l1":756.1,"l2":745.43,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[504.59,449.59,459.34,502.56,517.43,597.52,719.95,643.93,688.32,866.19,817.14,858.77],"p1":[695.98,676.05,649.09,625.28,456.35,500.78,586.45,733.38,570.95,666.77,879.45,860.45],"p2":[654.14,580.22,613.54,590.63,438.48,492.91,581.1,710.17,568.28,622.64,850.54,828.0]},{"c":"HAVELLS","n":"Havells India Ltd.","m1r":298.33,"m2r":286.21,"rg":4.06,"m1m":244.98,"m2m":238.65,"mg":2.59,"m1p":8.79,"m2p":8.52,"la":4023.54,"l1":3441.44,"l2":3420.48,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2322.55,2262.85,2462.49,2825.88,3088.26,2443.89,2973.14,3494.01,3012.26,2686.72,3098.37,3548.54],"p1":[2679.75,2373.45,2445.41,2739.35,2728.26,2919.51,2631.22,3209.59,3563.27,2923.52,3045.74,3614.52],"p2":[2517.11,2162.09,2311.6,2676.25,2705.17,2952.81,2680.02,3232.52,3562.45,2817.24,3019.88,3610.64]},{"c":"VOLTAS","n":"Voltas Ltd.","m1r":217.09,"m2r":221.27,"rg":-1.93,"m1m":176.88,"m2m":186.32,"mg":-5.34,"m1p":13.73,"m2p":14.36,"la":1894.81,"l1":1806.13,"l2":1795.91,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1133.55,877.78,972.88,1116.74,1089.7,1180.61,1428.64,1581.99,1650.72,1061.9,1209.67,1878.67],"p1":[1070.69,981.71,826.8,1130.36,1114.92,1034.3,1100.39,1410.15,1386.34,1492.44,1318.59,1558.06],"p2":[987.54,834.09,723.35,1069.92,1120.35,1073.6,1069.54,1372.64,1364.88,1406.67,1296.31,1552.2]},{"c":"WHIRLPOOL","n":"Whirlpool of India Ltd.","m1r":146.23,"m2r":127.5,"rg":12.81,"m1m":116.87,"m2m":100.21,"mg":14.26,"m1p":12.99,"m2p":10.61,"la":1370.02,"l1":1058.01,"l2":1078.3,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1134.5,896.04,657.31,1081.04,1186.51,1075.52,867.05,1089.73,1141.5,873.1,818.03,994.22],"p1":[1027.11,1074.71,885.73,848.69,1090.57,1104.78,904.25,1100.89,1163.16,1153.77,911.55,1080.45],"p2":[987.64,924.07,807.24,831.79,1069.0,1108.78,873.41,1125.42,1174.32,1112.78,893.72,1081.64]}]},{"id":"Goal3_Operating_Margin","lbl":"Goal 3: Operating Profit Margin (%)","u":"% of Net Sales","lam":35.0,"m1r":3.9721,"m2r":3.8304,"rg":3.57,"m1m":2.2316,"m2m":2.1122,"mg":5.35,"m1mp":1168.98,"m2mp":1157.73,"m1wp":26.24,"m2wp":24.84,"r21":51.14,"r22":54.56,"cwt":2.86,"cwp":0.00292,"wr":4,"wm":4,"st":[3.9721,4.3198,4.1342,3.8286,3.8304],"z2":["Clean_IMD_Temp_Anomaly_C_lag4","Clean_IMD_Temp_YoY_lag4","Clean_Sec_Credit_CD_lag4","WPI_Basic_Metals_lag4"],"vr":[2.45,2.37,1.31,1.1],"vj":[2.72,2.47,1.4,1.22],"vo":[2.52,2.43,1.35,1.12],"ents":[{"c":"BLUE_STAR","n":"Blue Star Ltd.","m1r":0.79,"m2r":0.89,"rg":-13.3,"m1m":0.68,"m2m":0.76,"mg":-10.36,"m1p":10.77,"m2p":12.07,"la":3.99,"l1":6.67,"l2":7.21,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[6.12,6.59,5.95,6.96,7.56,5.99,6.18,6.24,6.13,5.97,5.94,6.38],"p1":[6.48,5.29,5.25,6.3,6.76,6.52,4.97,6.2,7.34,5.85,5.21,5.83],"p2":[5.71,5.09,5.43,6.44,7.63,6.54,4.69,6.68,6.81,5.64,4.87,4.9]},{"c":"GODREJ","n":"Godrej Industries Ltd.","m1r":8.08,"m2r":7.88,"rg":2.45,"m1m":5.87,"m2m":5.67,"mg":3.4,"m1p":5683.55,"m2p":5640.5,"la":15.2,"l1":13.98,"l2":14.74,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[13.76,15.55,18.62,-0.02,27.68,29.5,18.49,11.94,15.73,22.48,12.18,9.1],"p1":[14.26,14.11,14.78,13.56,10.38,15.64,18.64,7.37,21.45,21.35,17.03,12.62],"p2":[13.55,13.88,14.86,13.46,11.13,15.75,18.63,7.51,21.6,21.69,16.94,11.76]},{"c":"HAVELLS","n":"Havells India Ltd.","m1r":1.18,"m2r":0.99,"rg":15.41,"m1m":0.89,"m2m":0.81,"mg":9.15,"m1p":9.59,"m2p":8.63,"la":7.28,"l1":10.94,"l2":11.39,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[8.37,9.56,9.83,11.72,9.94,8.38,8.84,11.65,9.56,9.25,9.4,10.83],"p1":[10.78,9.46,9.54,11.1,10.73,10.52,8.97,10.66,11.41,9.66,8.87,11.28],"p2":[9.81,9.17,9.55,11.11,11.41,10.35,8.62,10.98,10.74,9.26,8.38,10.36]},{"c":"VOLTAS","n":"Voltas Ltd.","m1r":2.7,"m2r":2.54,"rg":5.84,"m1m":2.0,"m2m":1.94,"mg":2.72,"m1p":96.94,"m2p":90.76,"la":4.97,"l1":5.01,"l2":5.51,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[6.56,5.54,5.43,6.02,7.48,4.93,5.26,6.65,3.72,-0.81,3.14,3.08],"p1":[7.03,2.67,3.23,5.88,7.65,7.23,4.52,5.54,8.2,5.28,3.43,6.18],"p2":[6.1,2.24,3.16,5.91,8.56,7.27,4.23,5.98,7.65,4.89,2.96,5.3]},{"c":"WHIRLPOOL","n":"Whirlpool of India Ltd.","m1r":2.07,"m2r":1.72,"rg":16.92,"m1m":1.71,"m2m":1.38,"mg":19.39,"m1p":44.05,"m2p":36.72,"la":4.64,"l1":8.08,"l2":8.69,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[5.21,3.73,2.8,7.49,8.11,4.32,2.83,8.97,8.4,2.38,4.02,4.94],"p1":[7.1,6.32,3.6,7.02,6.69,6.72,3.99,6.96,8.75,6.74,3.76,7.8],"p2":[6.1,5.97,3.49,7.1,7.33,6.53,3.49,7.3,8.12,6.37,3.19,6.9]}]}],"val":[{"c":"BLUE_STAR","n":"Blue Star Ltd.","l1a":8.01,"l1b":18.15,"l1c":0.0,"c1":1.12,"c2":2.9,"c3":0.0,"yr":4.03,"y3":12.08},{"c":"GODREJ","n":"Godrej Industries Ltd.","l1a":1.14,"l1b":12.75,"l1c":2.0,"c1":0.16,"c2":2.04,"c3":0.16,"yr":2.36,"y3":7.08},{"c":"HAVELLS","n":"Havells India Ltd.","l1a":17.41,"l1b":6.34,"l1c":4.27,"c1":2.44,"c2":1.01,"c3":0.34,"yr":3.79,"y3":11.38},{"c":"VOLTAS","n":"Voltas Ltd.","l1a":10.54,"l1b":0.0,"l1c":1.38,"c1":1.48,"c2":0.0,"c3":0.11,"yr":1.59,"y3":4.76},{"c":"WHIRLPOOL","n":"Whirlpool of India Ltd.","l1a":6.0,"l1b":16.67,"l1c":5.88,"c1":0.84,"c2":2.67,"c3":0.47,"yr":3.98,"y3":11.93}]},{"id":"auto","en":"Automobile","hi":"ऑटोमोबाइल","isBank":false,"rows":250,"l1Yr":5484.76,"l1Gnpa":0.0,"detYr":167.98,"det3Yr":503.94,"p5":142.01,"p50":177.12,"p95":214.78,"ch":["Finished-Goods Inventory","Steel/Crude Procurement","Treasury & Working Capital"],"kb":[0.03,0.035,0.02],"kr":[[0.0175,0.0475],[0.02,0.055],[0.01,0.035]],"goals":[{"id":"Goal1_Net_Sales","lbl":"Goal 1: Net Sales (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":1813.2779,"m2r":1622.2431,"rg":10.54,"m1m":1323.8422,"m2m":1204.7219,"mg":9.0,"m1mp":7.23,"m2mp":6.72,"m1wp":6.45,"m2wp":5.87,"r21":97.97,"r22":98.37,"cwt":2.65,"cwp":0.005129,"wr":5,"wm":4,"st":[1813.2779,2253.3124,1789.7139,3402.6138,1622.2431],"z2":["RBI_Vehicle_Loans_lag2_x_SL4","RBI_Vehicle_Loans_lag1_x_SL4","Clean_PFCE_Nom_YoY_W_lag2_x_SL4","IIP_Interm_W_lag2_x_SL4"],"vr":[2.6,2.65,2.77,2.55],"vj":[3.03,2.77,5.04,3.14],"vo":[1.73,1.66,2.4,2.44],"ents":[{"c":"MARUTI","n":"Maruti Suzuki India Ltd.","m1r":2911.95,"m2r":2742.13,"rg":5.83,"m1m":2408.37,"m2m":2340.24,"mg":2.83,"m1p":6.1,"m2p":6.08,"la":52455.7,"l1":52033.69,"l2":50372.88,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[32326.9,37062.1,33308.7,38234.9,35531.4,37202.8,38752.3,40909.6,38593.0,42332.3,49891.5,52449.3],"p1":[30354.91,33593.63,36460.19,33770.44,37709.87,37714.57,37771.84,40160.99,40886.61,40727.36,43551.21,51263.44],"p2":[29925.1,34072.02,35924.67,34190.97,38479.99,38859.51,39419.52,42447.13,42433.83,42650.13,45078.78,52199.69]},{"c":"M&M","n":"Mahindra & Mahindra Ltd.","m1r":2125.57,"m2r":1668.27,"rg":21.51,"m1m":1620.89,"m2m":1294.35,"mg":20.15,"m1p":5.33,"m2p":4.31,"la":41919.74,"l1":40671.35,"l2":39654.23,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[24137.19,24394.79,25382.88,25182.82,27038.79,27553.26,30538.23,31353.4,34083.23,33421.6,38516.81,39554.13],"p1":[20906.31,24599.27,24432.04,25394.78,25036.55,27960.14,27862.97,30572.87,30793.56,34777.2,34252.93,39475.73],"p2":[20839.15,24708.4,24513.49,25503.56,26101.6,28202.64,29263.68,31493.29,32000.14,35597.27,35454.12,39962.04]},{"c":"BAJAJ_AUTO","n":"Bajaj Auto Ltd.","m1r":1177.64,"m2r":1131.75,"rg":3.9,"m1m":927.44,"m2m":871.2,"mg":6.06,"m1p":7.58,"m2p":7.3,"la":17243.72,"l1":15162.68,"l2":14745.72,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[10309.77,10777.27,12113.51,11484.68,11928.02,13127.47,12806.85,12147.97,12584.45,14922.05,15220.33,16005.65],"p1":[7504.83,11053.32,10513.64,11379.64,10566.9,12486.88,13089.26,12660.77,11681.41,13753.41,14838.65,14912.5],"p2":[7540.22,11126.72,10415.28,11152.8,10909.69,12455.58,13744.6,13299.93,12338.48,14433.37,15243.56,15238.12]},{"c":"HERO","n":"Hero MotoCorp Ltd.","m1r":805.66,"m2r":721.95,"rg":10.39,"m1m":613.49,"m2m":629.77,"mg":-2.65,"m1p":5.83,"m2p":6.22,"la":12998.82,"l1":11835.52,"l2":11446.09,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[8767.27,9445.42,9723.73,9519.3,10143.73,10463.21,10210.78,9938.65,9578.86,12126.37,12328.38,12796.53],"p1":[7454.43,9949.01,9351.79,9455.74,8749.72,10796.23,10406.29,10100.39,9482.41,10513.14,11861.6,11947.27],"p2":[7508.48,9955.56,9107.42,9311.02,8932.4,10705.26,10877.2,10639.57,10091.64,11119.57,12181.44,12320.05]},{"c":"TVS","n":"TVS Motor Company Ltd.","m1r":1185.93,"m2r":1026.58,"rg":13.44,"m1m":1049.02,"m2m":888.05,"mg":15.34,"m1p":11.3,"m2p":9.66,"la":13896.08,"l1":11801.02,"l2":11354.94,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[7217.91,8144.61,8245.01,8168.84,8375.59,9228.24,9097.05,9550.44,10081.0,11905.43,12476.26,12807.63],"p1":[5089.53,7431.38,7467.51,7591.48,6988.62,8735.7,8833.99,8737.17,8183.2,10433.64,11218.35,11999.23],"p2":[5129.99,7570.95,7441.14,7494.38,7317.31,8828.96,9252.58,9195.57,8602.47,10696.54,11391.39,12031.15]}]},{"id":"Goal2_Raw_Materials","lbl":"Goal 2: Raw Materials, Stores & Spares (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":1700.9786,"m2r":1539.9387,"rg":9.47,"m1m":990.8332,"m2m":879.2769,"mg":11.26,"m1mp":7.77,"m2mp":6.9,"m1wp":7.93,"m2wp":7.03,"r21":94.92,"r22":95.84,"cwt":3.18,"cwp":0.001171,"wr":5,"wm":4,"st":[1700.9786,1705.5978,1681.7375,2279.1147,1539.9387],"z2":["RBI_Vehicle_Loans_lag2_x_RML4","WPI_Crude_lag4_x_RML4","GC_WPI_Basic_Metals_lag4_x_RML4","WPI_Fuel_Power_lag4_x_RML4"],"vr":[1.2,12.66,2.82,13.38],"vj":[1.97,13.93,3.23,13.66],"vo":[1.23,11.47,2.84,11.56],"ents":[{"c":"MARUTI","n":"Maruti Suzuki India Ltd.","m1r":3504.98,"m2r":3172.58,"rg":9.48,"m1m":2662.76,"m2m":2262.72,"mg":15.02,"m1p":14.3,"m2p":11.86,"la":32013.2,"l1":36603.83,"l2":34936.79,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[10483.1,12257.1,11095.0,12104.5,12124.0,13341.1,21964.7,23332.7,21936.4,25324.1,29233.9,35168.9],"p1":[8680.92,10052.86,9854.42,10277.05,10467.45,12304.92,12328.17,20955.65,22497.02,22504.72,26458.47,31151.92],"p2":[9255.9,11025.76,10150.88,10426.3,10638.56,12561.79,12784.25,21161.92,22439.21,22643.56,27271.84,31858.46]},{"c":"M&M","n":"Mahindra & Mahindra Ltd.","m1r":1045.89,"m2r":936.59,"rg":10.45,"m1m":812.02,"m2m":810.63,"mg":0.17,"m1p":3.75,"m2p":3.77,"la":30680.15,"l1":30311.74,"l2":29686.66,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[16565.68,18747.93,17747.41,18252.38,18410.94,19906.59,20278.78,23225.92,25050.07,25796.49,25771.99,28164.95],"p1":[17342.73,18157.44,19187.07,18709.18,18486.42,19879.64,20052.62,20915.21,23395.16,26710.2,26645.68,27766.29],"p2":[17297.99,18943.71,19392.07,18787.82,18790.76,20247.36,20773.24,22104.85,24133.23,27338.98,27081.0,28679.84]},{"c":"BAJAJ_AUTO","n":"Bajaj Auto Ltd.","m1r":691.44,"m2r":683.05,"rg":1.21,"m1m":575.08,"m2m":532.58,"mg":7.39,"m1p":7.3,"m2p":6.95,"la":11157.98,"l1":10472.52,"l2":10222.44,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[6696.96,7222.54,7890.77,7458.32,7516.6,8722.67,8379.22,7647.3,8092.29,9717.71,9867.82,10572.62],"p1":[5367.4,7484.94,6687.52,7688.0,6923.53,8112.17,8349.83,8458.57,7374.01,9185.19,9732.4,10127.0],"p2":[5415.51,7836.75,6848.51,7653.53,7083.7,8226.55,8736.93,8973.08,7860.09,9726.86,10061.99,10362.86]},{"c":"HERO","n":"Hero MotoCorp Ltd.","m1r":509.44,"m2r":480.72,"rg":5.64,"m1m":425.52,"m2m":431.23,"mg":-1.34,"m1p":6.26,"m2p":6.45,"la":9222.18,"l1":8071.99,"l2":7863.04,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[6035.28,6480.81,6488.57,6103.25,6618.52,6916.54,6598.86,6393.83,6295.15,7975.82,8224.13,8349.31],"p1":[5546.76,7011.96,6018.44,6522.74,5609.35,7200.61,6473.04,6569.91,6055.4,7101.03,7746.85,8359.31],"p2":[5604.74,7318.88,6206.58,6588.7,5804.43,7296.76,6821.6,6996.41,6497.61,7531.36,7977.36,8574.66]},{"c":"TVS","n":"TVS Motor Company Ltd.","m1r":591.84,"m2r":465.74,"rg":21.31,"m1m":478.78,"m2m":359.23,"mg":24.97,"m1p":7.23,"m2p":5.46,"la":10104.57,"l1":8735.81,"l2":8356.16,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[5380.8,6198.58,5695.87,5968.91,5940.75,6467.57,6343.04,6790.99,6942.71,8626.66,8291.15,8926.25],"p1":[4308.69,5998.4,5622.17,5547.05,5368.75,6512.09,5842.75,6248.76,6101.78,7577.9,8335.39,8541.69],"p2":[4366.16,6275.34,5765.43,5596.03,5506.11,6643.42,6136.31,6665.88,6373.01,7786.48,8392.1,8602.51]}]},{"id":"Goal3_Operating_Margin","lbl":"Goal 3: Operating Profit Margin (%)","u":"% of Net Sales","lam":35.0,"m1r":1.3696,"m2r":1.2059,"rg":11.95,"m1m":1.0857,"m2m":0.9114,"mg":16.05,"m1mp":7.86,"m2mp":6.62,"m1wp":7.53,"m2wp":6.32,"r21":80.65,"r22":85.0,"cwt":4.98,"cwp":3e-06,"wr":5,"wm":5,"st":[1.3696,2.0007,1.0861,1.1112,1.2059],"z2":["RBI_Bank_Credit_lag1","IIP_CapGoods_W_lag1","Repo_Rate_pct_lag1","WPI_Fuel_Power_lag1","GC_WPI_Basic_Metals_lag2"],"vr":[1.52,1.39,1.78,4.44,3.93],"vj":[1.55,2.68,2.05,4.57,4.03],"vo":[1.49,1.31,1.7,3.87,3.55],"ents":[{"c":"MARUTI","n":"Maruti Suzuki India Ltd.","m1r":1.28,"m2r":0.95,"rg":25.69,"m1m":0.98,"m2m":0.75,"mg":23.73,"m1p":8.02,"m2p":6.14,"la":8.22,"l1":10.04,"l2":10.26,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[9.23,12.91,11.73,12.25,12.67,11.87,13.07,11.84,11.97,12.01,11.17,11.74],"p1":[8.72,10.49,11.18,10.38,10.36,12.33,11.78,11.83,10.51,12.19,11.28,11.12],"p2":[8.87,11.04,11.73,10.99,10.87,12.37,12.44,12.4,10.91,12.47,11.37,11.45]},{"c":"M&M","n":"Mahindra & Mahindra Ltd.","m1r":1.63,"m2r":1.54,"rg":5.65,"m1m":1.36,"m2m":1.2,"mg":12.12,"m1p":9.76,"m2p":8.59,"la":12.19,"l1":13.52,"l2":13.73,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[13.61,12.81,12.98,13.1,14.56,14.33,14.63,14.93,14.33,14.55,14.71,14.07],"p1":[10.61,14.5,11.78,12.49,11.42,14.96,13.49,14.22,12.57,14.58,13.25,15.06],"p2":[10.57,14.86,12.37,13.08,11.9,14.98,13.94,14.77,12.68,14.63,13.17,15.29]},{"c":"BAJAJ_AUTO","n":"Bajaj Auto Ltd.","m1r":1.26,"m2r":1.07,"rg":15.03,"m1m":1.05,"m2m":0.83,"mg":21.57,"m1p":5.26,"m2p":4.13,"la":20.85,"l1":18.91,"l2":18.96,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[18.95,19.79,20.06,20.08,20.25,20.2,20.15,20.17,19.72,20.45,20.76,20.76],"p1":[16.55,19.59,19.04,18.72,18.11,20.78,19.69,18.87,18.94,20.42,19.85,19.31],"p2":[16.54,19.91,19.67,19.11,18.44,20.78,20.09,19.47,19.25,20.66,19.86,19.47]},{"c":"HERO","n":"Hero MotoCorp Ltd.","m1r":0.74,"m2r":0.56,"rg":24.0,"m1m":0.59,"m2m":0.48,"mg":17.88,"m1p":4.14,"m2p":3.39,"la":13.28,"l1":13.97,"l2":14.16,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[11.93,14.06,14.01,14.28,14.39,14.49,14.46,14.24,14.42,15.04,14.68,14.5],"p1":[11.51,13.68,13.88,13.27,12.99,15.38,14.36,13.62,13.37,15.05,14.76,13.53],"p2":[11.61,14.29,14.62,13.79,13.5,15.44,14.88,14.26,13.76,15.37,14.78,13.73]},{"c":"TVS","n":"TVS Motor Company Ltd.","m1r":1.72,"m2r":1.59,"rg":7.2,"m1m":1.44,"m2m":1.3,"mg":9.76,"m1p":12.11,"m2p":10.88,"la":12.81,"l1":11.16,"l2":11.08,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[10.58,11.05,11.21,10.99,11.46,11.7,11.44,13.04,12.5,12.49,12.86,12.99],"p1":[8.6,10.37,9.53,10.15,8.76,11.22,11.01,10.04,10.04,12.32,10.95,12.03],"p2":[8.51,10.58,10.02,10.55,9.04,11.1,11.38,10.53,10.05,12.26,10.7,11.99]}]}],"val":[{"c":"MARUTI","n":"Maruti Suzuki India Ltd.","l1a":68.13,"l1b":400.04,"l1c":92.62,"c1":8.18,"c2":56.01,"c3":7.41,"yr":71.59,"y3":214.77},{"c":"M&M","n":"Mahindra & Mahindra Ltd.","l1a":326.54,"l1b":1.39,"l1c":49.72,"c1":39.18,"c2":0.2,"c3":3.98,"yr":43.36,"y3":130.07},{"c":"BAJAJ_AUTO","n":"Bajaj Auto Ltd.","l1a":56.24,"l1b":42.5,"l1c":29.02,"c1":6.75,"c2":5.95,"c3":2.32,"yr":15.02,"y3":45.06},{"c":"HERO","n":"Hero MotoCorp Ltd.","l1a":0.0,"l1b":0.0,"l1c":10.95,"c1":0.0,"c2":0.0,"c3":0.88,"yr":0.88,"y3":2.63},{"c":"TVS","n":"TVS Motor Company Ltd.","l1a":160.96,"l1b":119.55,"l1c":13.53,"c1":19.32,"c2":16.74,"c3":1.08,"yr":37.14,"y3":111.41}]},{"id":"bank","en":"Banking","hi":"बैंकिंग","isBank":true,"rows":250,"l1Yr":6466.84,"l1Gnpa":8546.53,"detYr":138.88,"det3Yr":416.65,"p5":117.73,"p50":145.53,"p95":175.42,"ch":["ALM Liquidity & Hedging","Early-Warning NPA Carry","Operating Cost Efficiency"],"kb":[0.02,0.0025,0.015],"kr":[[0.0125,0.03],[0.0015,0.004],[0.0075,0.025]],"goals":[{"id":"Goal1_Net_Interest_Income","lbl":"Goal 1: Net Interest Income (₹ Cr)","u":"₹ Crore","lam":50.0,"m1r":938.2031,"m2r":835.0613,"rg":10.99,"m1m":700.0076,"m2m":568.392,"mg":18.8,"m1mp":3.01,"m2mp":2.39,"m1wp":2.99,"m2wp":2.43,"r21":99.31,"r22":99.46,"cwt":2.8,"cwp":0.003464,"wr":4,"wm":4,"st":[938.2031,997.7958,954.6132,3371.2191,835.0613],"z2":["Yield_Slope_lag4_x_NIIL4","CPI_Fuel_lag2_x_NIIL4","WPI_Mfg_lag4_x_NIIL4"],"vr":[2.21,3.5,4.01],"vj":[5.18,4.51,4.57],"vo":[1.5,2.58,2.81],"ents":[{"c":"SBI","n":"State Bank of India","m1r":1607.26,"m2r":1098.87,"rg":31.63,"m1m":1444.98,"m2m":840.88,"mg":41.81,"m1p":3.5,"m2p":2.02,"la":46992.44,"l1":44650.03,"l2":44608.44,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[38904.95,39499.96,39815.73,41655.19,41125.45,41619.54,41445.51,42617.84,41072.49,42984.06,44986.59,44380.0],"p1":[39766.98,40705.49,42439.75,42928.62,43216.2,43055.99,43173.49,43245.56,43756.34,42642.51,43998.45,45858.31],"p2":[39797.27,39983.59,41406.62,41645.84,41253.99,41971.89,42494.32,42694.15,43524.53,42557.45,43794.92,45818.04]},{"c":"HDFC","n":"HDFC Bank Ltd.","m1r":1036.1,"m2r":1379.89,"rg":-33.18,"m1m":778.76,"m2m":1146.45,"mg":-47.22,"m1p":2.63,"m2p":3.89,"la":33533.95,"l1":33714.25,"l2":34026.6,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[23599.07,27385.23,28471.34,29076.82,29837.14,30113.9,30653.25,32065.8,31437.97,31551.5,32615.0,33081.57],"p1":[23853.1,24840.5,28301.54,28837.24,29212.57,31287.01,31506.53,31779.83,32937.82,32494.1,32592.91,33817.08],"p2":[24052.7,24351.25,27265.23,27602.71,27775.24,30636.26,31269.77,31513.38,32942.4,32549.14,32806.73,34224.18]},{"c":"ICICI","n":"ICICI Bank Ltd.","m1r":575.0,"m2r":390.25,"rg":32.13,"m1m":505.56,"m2m":292.0,"mg":42.24,"m1p":2.57,"m2p":1.46,"la":24384.35,"l1":23487.22,"l2":23361.1,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[18226.46,18307.91,18678.55,19092.8,19552.91,20047.98,20370.61,21192.94,21634.46,21529.46,21932.24,22979.07],"p1":[17410.97,18694.22,19491.46,19913.13,20146.34,20638.63,20909.59,21088.23,21683.88,22337.95,22282.29,22783.07],"p2":[17277.23,18110.16,18840.51,19081.2,19143.19,19974.84,20454.73,20595.98,21399.3,21954.26,22002.46,22689.7]},{"c":"AXIS","n":"Axis Bank Ltd.","m1r":392.43,"m2r":336.39,"rg":14.28,"m1m":324.48,"m2m":273.28,"mg":15.78,"m1p":2.45,"m2p":2.06,"la":14646.1,"l1":14521.66,"l2":14544.28,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[11958.77,12314.56,12532.15,13089.0,13448.23,13483.2,13605.85,13810.54,13559.75,13744.55,14286.56,14457.18],"p1":[11714.61,12494.28,13222.38,13205.4,13486.7,14073.97,14006.28,14107.83,14200.88,14183.63,14291.45,14708.33],"p2":[11723.6,12180.99,12828.38,12665.1,12782.3,13615.15,13717.56,13839.37,14140.76,14108.43,14246.93,14724.72]},{"c":"BOB","n":"Bank of Baroda","m1r":509.6,"m2r":331.02,"rg":35.04,"m1m":446.26,"m2m":289.34,"mg":35.16,"m1p":3.9,"m2p":2.5,"la":12525.09,"l1":12231.77,"l2":12222.34,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[10996.67,10830.7,11101.33,11792.83,11600.07,11637.21,11786.02,11494.35,11434.78,11953.61,11800.4,12493.67],"p1":[11360.14,11800.28,11892.87,12009.01,12072.93,12028.67,11962.74,12109.88,11611.68,11755.38,12168.24,11878.88],"p2":[11156.27,11398.01,11464.54,11497.7,11358.89,11592.43,11707.78,11916.4,11642.6,11751.0,12136.66,11939.71]}]},{"id":"Goal2_Gross_NPA_Ratio","lbl":"Goal 2: Gross NPA Ratio (% Advances)","u":"% of Advances","lam":35.0,"m1r":0.2564,"m2r":0.1956,"rg":23.68,"m1m":0.2203,"m2m":0.1585,"mg":28.04,"m1mp":11.21,"m2mp":9.25,"m1wp":11.67,"m2wp":8.4,"r21":80.12,"r22":88.42,"cwt":4.55,"cwp":1.4e-05,"wr":4,"wm":4,"st":[0.2564,0.3483,0.4142,0.5926,0.1956],"z2":["RBI_Services_Credit_lag2","RBI_NonFood_Credit_lag2","IIP_Elec_W_lag4","GSec_10Y_lag4"],"vr":[2.42,2.62,1.28,1.35],"vj":[2.92,3.34,1.35,1.51],"vo":[2.64,2.77,1.2,1.28],"ents":[{"c":"SBI","n":"State Bank of India","m1r":0.26,"m2r":0.16,"rg":39.26,"m1m":0.25,"m2m":0.12,"mg":53.35,"m1p":12.36,"m2p":6.5,"la":1.47,"l1":1.72,"l2":1.5,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2.76,2.55,2.42,2.24,2.21,2.13,2.07,1.82,1.83,1.73,1.57,1.49],"p1":[3.02,2.8,2.7,2.62,2.5,2.31,2.29,2.14,2.11,1.89,1.85,1.61],"p2":[2.82,2.57,2.43,2.24,2.18,2.04,2.2,2.09,2.12,1.86,1.87,1.57]},{"c":"HDFC","n":"HDFC Bank Ltd.","m1r":0.12,"m2r":0.23,"rg":-82.05,"m1m":0.1,"m2m":0.18,"mg":-82.16,"m1p":7.55,"m2p":13.74,"la":1.17,"l1":1.22,"l2":1.0,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1.17,1.34,1.26,1.24,1.33,1.36,1.42,1.33,1.4,1.24,1.24,1.15],"p1":[1.23,1.08,1.34,1.21,1.52,1.22,1.34,1.35,1.44,1.45,1.19,1.12],"p2":[1.08,0.89,1.11,0.88,1.2,0.95,1.23,1.28,1.44,1.41,1.2,1.07]},{"c":"ICICI","n":"ICICI Bank Ltd.","m1r":0.21,"m2r":0.14,"rg":31.65,"m1m":0.2,"m2m":0.12,"mg":38.9,"m1p":10.03,"m2p":6.64,"la":1.38,"l1":1.57,"l2":1.37,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[2.76,2.48,2.3,2.16,2.15,1.97,1.96,1.67,1.67,1.58,1.53,1.4],"p1":[3.03,2.78,2.54,2.31,2.35,2.18,2.06,1.99,1.85,1.69,1.63,1.59],"p2":[2.87,2.57,2.32,1.98,2.04,1.93,1.98,1.96,1.89,1.67,1.66,1.54]},{"c":"AXIS","n":"Axis Bank Ltd.","m1r":0.21,"m2r":0.15,"rg":27.74,"m1m":0.17,"m2m":0.13,"mg":20.85,"m1p":11.05,"m2p":9.31,"la":1.28,"l1":1.38,"l2":1.15,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[1.96,1.73,1.58,1.43,1.54,1.44,1.46,1.28,1.57,1.46,1.4,1.23],"p1":[2.51,1.87,1.71,1.52,1.57,1.55,1.53,1.49,1.44,1.66,1.59,1.41],"p2":[1.9,1.68,1.5,1.21,1.27,1.3,1.44,1.45,1.47,1.62,1.6,1.36]},{"c":"BOB","n":"Bank of Baroda","m1r":0.4,"m2r":0.27,"rg":32.7,"m1m":0.39,"m2m":0.24,"mg":37.19,"m1p":15.08,"m2p":10.06,"la":1.99,"l1":2.29,"l2":2.07,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[3.51,3.32,3.08,2.92,2.88,2.5,2.43,2.26,2.28,2.16,2.04,1.89],"p1":[3.94,3.6,3.59,3.27,3.34,3.09,2.79,2.6,2.62,2.49,2.39,2.17],"p2":[3.79,3.38,3.34,2.91,3.01,2.82,2.71,2.57,2.65,2.45,2.41,2.11]}]},{"id":"Goal3_PBPT_Margin","lbl":"Goal 3: PBPT Operating Margin (% Income)","u":"% of Total Income","lam":35.0,"m1r":3.3641,"m2r":3.0566,"rg":9.14,"m1m":2.5269,"m2m":2.3199,"mg":8.19,"m1mp":9.78,"m2mp":8.97,"m1wp":9.1,"m2wp":8.35,"r21":61.58,"r22":68.28,"cwt":2.04,"cwp":0.022759,"wr":4,"wm":4,"st":[3.3641,3.2513,3.7491,3.181,3.0566],"z2":["Yield_Slope_lag2","Repo_Rate_pct_lag2","WPI_Mfg_lag1","CPI_General_lag2"],"vr":[4.51,3.96,2.05,1.28],"vj":[4.96,4.33,2.18,1.54],"vo":[3.2,2.74,1.58,1.27],"ents":[{"c":"SBI","n":"State Bank of India","m1r":3.25,"m2r":3.16,"rg":2.84,"m1m":2.34,"m2m":2.28,"mg":2.44,"m1p":12.28,"m2p":12.04,"la":23.31,"l1":21.17,"l2":21.79,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[23.41,17.31,17.21,22.39,21.56,22.68,18.33,21.75,22.57,22.86,23.32,19.73],"p1":[21.0,23.92,24.47,22.3,21.92,21.03,21.55,21.67,21.29,21.89,21.36,21.92],"p2":[20.06,23.4,22.97,21.74,22.64,22.27,23.25,22.84,22.52,22.68,22.75,22.97]},{"c":"HDFC","n":"HDFC Bank Ltd.","m1r":4.21,"m2r":4.07,"rg":3.29,"m1m":3.93,"m2m":3.76,"mg":4.4,"m1p":12.94,"m2p":12.43,"la":30.56,"l1":33.84,"l2":33.05,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[32.47,29.84,30.22,35.41,28.54,28.9,28.58,29.65,36.75,30.67,30.11,30.96],"p1":[35.45,36.09,35.85,34.16,34.23,32.99,33.42,33.94,32.26,33.4,33.0,33.06],"p2":[35.06,35.69,35.9,34.96,33.42,33.35,33.6,34.09,32.83,33.45,33.27,32.89]},{"c":"ICICI","n":"ICICI Bank Ltd.","m1r":1.35,"m2r":1.6,"rg":-18.22,"m1m":1.18,"m2m":1.41,"mg":-19.28,"m1p":3.33,"m2p":3.96,"la":37.58,"l1":34.53,"l2":33.18,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[36.48,34.96,34.41,34.49,34.84,35.05,34.91,35.55,36.43,35.06,35.18,35.98],"p1":[35.26,36.08,36.81,35.18,34.01,34.13,34.5,34.26,33.82,34.48,34.44,34.64],"p2":[34.09,34.99,35.59,34.75,33.38,33.1,33.99,34.07,33.87,33.61,34.16,33.8]},{"c":"AXIS","n":"Axis Bank Ltd.","m1r":4.48,"m2r":3.49,"rg":22.02,"m1m":2.96,"m2m":2.15,"mg":27.24,"m1p":10.64,"m2p":7.8,"la":28.63,"l1":27.84,"l2":27.17,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[28.76,27.26,27.27,29.27,28.19,28.84,28.53,28.28,30.05,27.7,28.25,23.44],"p1":[21.75,29.86,30.86,17.43,28.46,28.34,28.87,28.98,28.07,28.85,28.68,28.49],"p2":[27.52,29.2,29.86,19.08,27.53,27.36,28.04,28.32,28.03,27.92,28.32,28.3]},{"c":"BOB","n":"Bank of Baroda","m1r":2.54,"m2r":2.33,"rg":8.05,"m1m":2.22,"m2m":2.0,"mg":10.2,"m1p":9.71,"m2p":8.62,"la":6.67,"l1":23.24,"l2":23.6,"q":["Q1 FY2023-24","Q2 FY2023-24","Q3 FY2023-24","Q4 FY2023-24","Q1 FY2024-25","Q2 FY2024-25","Q3 FY2024-25","Q4 FY2024-25","Q1 FY2025-26","Q2 FY2025-26","Q3 FY2025-26","Q4 FY2025-26"],"a":[26.19,25.04,22.33,24.0,22.3,26.74,22.1,22.68,23.03,21.63,20.87,24.77],"p1":[24.63,26.4,27.74,25.29,24.91,24.35,24.91,24.49,23.59,24.57,23.74,23.68],"p2":[23.37,25.54,26.79,24.97,23.11,23.64,24.58,24.07,23.56,24.12,24.0,23.48]}]}],"val":[{"c":"SBI","n":"State Bank of India","l1a":604.1,"l1b":5422.93,"l1c":73.62,"c1":48.33,"c2":13.56,"c3":4.42,"yr":66.3,"y3":198.91},{"c":"HDFC","n":"HDFC Bank Ltd.","l1a":0.0,"l1b":0.0,"l1c":148.84,"c1":0.0,"c2":0.0,"c3":8.93,"yr":8.93,"y3":26.79},{"c":"ICICI","n":"ICICI Bank Ltd.","l1a":213.56,"l1b":1059.72,"l1c":0.0,"c1":17.08,"c2":2.65,"c3":0.0,"yr":19.73,"y3":59.2},{"c":"AXIS","n":"Axis Bank Ltd.","l1a":51.2,"l1b":389.14,"l1c":291.35,"c1":4.1,"c2":0.97,"c3":17.48,"yr":22.55,"y3":67.65},{"c":"BOB","n":"Bank of Baroda","l1a":156.91,"l1b":1674.74,"l1c":77.13,"c1":12.55,"c2":4.19,"c3":4.63,"yr":21.37,"y3":64.1}]}]};
++var state={lang:'en',tab:'home',area:'all',geo:'urban',spend:{},askQ:'',askHtml:'',askMiss:false,chkText:'',chkHtml:'',stInd:'cpi',stSec:'all',stSel:null,mxSort:'cpi',homeSt:'IN',homeSec:'all',indView:'gva',olInd:'gdp',olSc:'central',vsSec:'bank',vsGoal:0,vsCo:0,vsSub:'overview',vsK:null};
+ try{var sl=localStorage.getItem('anksetu-lang');if(sl==='hi'||sl==='en')state.lang=sl;}catch(e){}
+ try{var sf=localStorage.getItem('anksetu-fs');if(sf==='s'||sf==='m'||sf==='l')state.fs=sf;}catch(e){}
+ state.theme='light';try{if(localStorage.getItem('anksetu-theme')==='dark')state.theme='dark';}catch(e){}
+@@ -602,6 +638,7 @@ var ICON={
+   states:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg>',
+   industry:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/></svg>',
+   outlook:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
++  value:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16l4-4 4 4 5-6"/><circle cx="7" cy="16" r="1"/><circle cx="11" cy="12" r="1"/><circle cx="15" cy="16" r="1"/><circle cx="20" cy="10" r="1"/></svg>',
+   bridge:'<svg width="30" height="22" viewBox="0 0 30 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 14C8 2 22 2 28 14"/><path d="M1 17h28"/><path d="M8 17v3M15 17v3M22 17v3" stroke-width="1.6"/></svg>'
+ };
+ 
+@@ -981,6 +1018,8 @@ function detect(q,noML){
+   }
+   var po=s.match(/(?:price|prices|cost|rate)s?\s+of\s+([a-z]+)/);
+   if(po&&['living','goods','things','items','everything','essentials','food','inflation','price','prices','cost','rise','increase','change','growth','life'].indexOf(po[1])<0&&!itemHit) return null;
++  if(has(s,['wpi','wholesale','थोक'])) return {k:'wpi'};
++  if(has(s,['value study','business value','financial saving','financial value','fwl','clark','monte carlo','fmcg','sbi','hdfc','maruti','hul','मूल्य अध्ययन','वित्तीय मूल्य'])) return {k:'valuestudy',q:q};
+   if(!has(s,['inflation','cpi','price','mehngai','mehangai','महंगाई','महँगाई','मुद्रास्फीति','retail','cost','costlier','costly','expensive','cheaper','दाम','कीमत','महँगा','महंगा','सस्ता','unemploy','job','employment','rozgar','berozgar','बेरोज','रोजगार','रोज़गार','labour','labor','worker','women','woman','female'])){
+     var ih=findIndustry(s);if(ih)return {k:'industry',hit:ih};
+   }
+@@ -1034,6 +1073,8 @@ function answerForD(d,q){
+   if(d.k==='peers')return PEERS_OK?ansPeers(d):null;
+   if(d.k==='industry')return ansIndustry(d.hit);
+   if(d.k==='iip')return ansIip();
++  if(d.k==='wpi')return ansWpi();
++  if(d.k==='valuestudy')return ansValueStudy(q);
+   if(d.k==='plfs')return ansPlfs(d.scope,d.sex,d.m);
+   return null;
+ }
+@@ -1052,6 +1093,7 @@ function pool(d){
+   if(d.k==='iip'){var i=DATA.iip;add(i.overall[0],'IIP growth, '+PE('i','short'),'IIP वृद्धि, '+PH('i','short'));add(i.overall[1],'IIP growth, '+PE('i','pmys')+' (revised)','IIP वृद्धि, '+PH('i','pmys')+' (संशोधित)');i.sectors.concat(i.use).forEach(function(s){add(s.v,s.en+', '+PE('i','short'),s.hi+', '+PH('i','short'));});}
+   if(d.k==='plfs'){var m=d.m||'ur',nm=m==='ur'?['unemployment rate','बेरोज़गारी दर']:m==='lfpr'?['labour force participation','श्रम बल भागीदारी']:['worker population ratio','कार्यकर्ता जनसंख्या अनुपात'];
+     Object.keys(DATA.plfs[m]).forEach(function(k){var p=DATA.plfs[m][k];add(p[0],nm[0]+' ('+k+'), '+PE('p','short'),nm[1]+' ('+k+'), '+PH('p','short'));add(p[1],nm[0]+' ('+k+'), '+PE('p','pmys'),nm[1]+' ('+k+'), '+PH('p','pmys'));});}
++  if(d.k==='wpi'){var w0=DATA.wpi;add(w0.headline[0],'wholesale inflation (WPI), '+PE('w','short'),'थोक महँगाई (WPI), '+PH('w','short'));add(w0.headline[1],'wholesale inflation (WPI), '+PE('w','pmys'),'थोक महँगाई (WPI), '+PH('w','pmys'));w0.groups.forEach(function(g){add(g.v,g.en+' WPI, '+PE('w','short'),g.hi+' WPI, '+PH('w','short'));});}
+   return out;
+ }
+ function extractNumbers(text){
+@@ -1128,7 +1170,7 @@ function header(){
+   return '<a class="skip" href="#main">'+L('Skip to main content','मुख्य सामग्री पर जाएँ')+'</a><header class="top"><div class="wrap wide"><div class="brand">'+LOGO+'<span class="brand-txt"><span class="mark">Ank<b>Setu</b><span class="dev" lang="hi">अंकसेतु</span></span><span class="tagline">'+L('India\'s official statistics, in plain words · Data: MoSPI, Government of India','भारत के आधिकारिक आँकड़े, सरल शब्दों में · डेटा: MoSPI, भारत सरकार')+'</span></span></div>'+headTools()+'</div></header>';
+ }
+ function navItems(){
+-  return [['home',L('Home','होम')],['ask',L('Ask','पूछें')],['states',L('States','राज्य')],['industry',L('Industry','उद्योग')],['outlook',L('Outlook','पूर्वानुमान')],['prices',L('Prices','महँगाई')],['check',L('Check','जाँच')],['sources',L('Sources','स्रोत')]];
++  return [['home',L('Home','होम')],['ask',L('Ask','पूछें')],['states',L('States','राज्य')],['industry',L('Industry','उद्योग')],['value',L('Value Study','मूल्य अध्ययन')],['outlook',L('Outlook','पूर्वानुमान')],['prices',L('Prices','महँगाई')],['check',L('Check','जाँच')],['sources',L('Sources','स्रोत')]];
+ }
+ function navIcon(k){return ICON[k==='sources'?'src':k];}
+ function sidebar(){
+@@ -1157,17 +1199,200 @@ function nav(){
+   }).join('')+'</div></nav>';
+ }
+ function tile(key,label,val,sub,delta,q){
+-  var up=delta.indexOf('▲')===0,dn=delta.indexOf('▼')===0,badUp=key==='cpi'||key==='plfs';
++  var up=delta.indexOf('▲')===0,dn=delta.indexOf('▼')===0,badUp=key==='cpi'||key==='plfs'||key==='wpi';
+   var tone=up||dn?(up!==badUp?' good':' bad'):'';
+   return '<button class="tile" data-act="goask" data-q="'+esc(q)+'"><span class="lbl">'+label+'</span><span class="big">'+val+'</span><span class="sub">'+sub+'</span><span class="chip'+tone+'">'+delta+'</span></button>';
+ }
++
++/* ------------------------------------------------------------------ WPI & 4-Sector Value Study (added by rana2hin) */
++function ansWpi(){
++  var w=DATA.wpi,h=w.headline;
++  var bars=hbars(w.groups.map(function(g){return {l:L(g.en,g.hi),v:g.v};}),{unit:'%',dec:2});
++  return card(
++    L('Wholesale inflation (WPI)','थोक महँगाई (WPI)'),
++    fx(h[0],2)+'%',
++    L('All Commodities · '+PE('w','full')+' · index '+fx(w.index,1),'सभी वस्तुएँ · '+PH('w','full')+' · सूचकांक '+fx(w.index,1)),
++    arrow(h[0],h[1],2,L(PE('w','pms'),PH('w','pm'))),
++    '<p>'+L('Wholesale Price Index (WPI) tracks factory-gate and bulk commodity prices across Primary Articles, Fuel & Power, and Manufactured Products.','थोक मूल्य सूचकांक (WPI) प्राथमिक वस्तुओं, ईंधन व बिजली और विनिर्मित उत्पादों की थोक कीमतों को मापता है।')+'</p>'+bars,
++    ['wpi']
++  );
++}
++
++function ansValueStudy(q){
++  var s=(q||'').toLowerCase(),M=VALUE_STUDY.meta;
++  var pick=null;
++  if(/fmcg|hul|itc|nestle|britannia|dabur/.test(s))pick=VALUE_STUDY.sectors[0];
++  else if(/durable|bluestar|blue star|godrej|havells|voltas|whirlpool/.test(s))pick=VALUE_STUDY.sectors[1];
++  else if(/auto|maruti|mahindra|bajaj|hero|tvs/.test(s))pick=VALUE_STUDY.sectors[2];
++  else if(/bank|sbi|hdfc|icici|axis|baroda|gnpa|nii|pbpt/.test(s))pick=VALUE_STUDY.sectors[3];
++  var body='';
++  if(pick){
++    var rows=pick.goals.map(function(g){
++      return '<div class="row"><span class="l">'+esc(g.lbl)+'<div class="small muted">Clark–West t='+fx(g.cwt,2)+', p='+(g.cwp<0.0001?'<0.0001':g.cwp.toFixed(4))+'</div></span><span class="v">+'+fx(g.rg,2)+'%<small>RMSE</small></span></div>';
++    }).join('');
++    body='<p>'+L('In the MoSPI Official Statistics Value Assessment (2014–2026, Explicit 2-Step FWL Partial Ridge), '+pick.en+' achieves ₹'+fx(pick.detYr,2)+' Cr/year (₹'+fx(pick.det3Yr,2)+' Cr over 3-yr holdout; MC P5–P95: ₹'+fx(pick.p5,2)+'–₹'+fx(pick.p95,2)+' Cr/yr).','MoSPI आधिकारिक आँकड़ा मूल्य अध्ययन (2014–2026) में '+pick.hi+' क्षेत्र में ₹'+fx(pick.detYr,2)+' करोड़/वर्ष (3 वर्ष: ₹'+fx(pick.det3Yr,2)+' करोड़) का संभावित मूल्य मिला।')+'</p>'+rows+
++      '<div style="margin-top:10px"><button class="btn ghost small" data-act="vsopen" data-v="'+pick.id+'">'+L('Open interactive Value Study →','इंटरैक्टिव मूल्य अध्ययन खोलें →')+'</button></div>';
++    return card(L('Research Model · '+pick.en,'शोध मॉडल · '+pick.hi),'₹'+fx(pick.detYr,2)+' Cr/yr',L('Layer 1 Error Cut: ₹'+fx(pick.l1Yr,2)+' Cr/yr'+(pick.l1Gnpa?' + ₹'+fx(pick.l1Gnpa,2)+' Cr GNPA Vol':''),'स्तर 1 त्रुटि कमी: ₹'+fx(pick.l1Yr,2)+' करोड़/वर्ष'),'',body,[]);
++  }
++  var srows=VALUE_STUDY.sectors.map(function(x){
++    return '<div class="row"><span class="l">'+L(x.en,x.hi)+'</span><span class="v">₹'+fx(x.detYr,2)+' Cr/yr<small>3-Yr: ₹'+fx(x.det3Yr,2)+' Cr</small></span></div>';
++  }).join('');
++  body='<p>'+L('Across 4 sectors and 20 listed Indian companies (2014–2026), integrating MoSPI/RBI official statistics via Explicit 2-Step FWL Partial Ridge achieves '+M.sig+'/'+M.models+' statistically significant Clark–West models (p < 0.05), generating ₹'+fx(M.detYr,2)+' Cr/year (₹'+fx(M.det3Yr,2)+' Cr over 3-year holdout; zero project-grant cost in CBA).','4 क्षेत्रों और 20 सूचीबद्ध भारतीय कंपनियों (2014–2026) में MoSPI/RBI आधिकारिक आँकड़ों से '+M.sig+'/'+M.models+' मॉडल सांख्यिकीय रूप से सार्थक (p < 0.05) हैं, जिनका संभावित मूल्य ₹'+fx(M.detYr,2)+' करोड़/वर्ष (3 वर्ष: ₹'+fx(M.det3Yr,2)+' करोड़) है।')+'</p>'+srows+
++    '<div style="margin-top:10px"><button class="btn ghost small" data-act="tab" data-v="value">'+L('Explore full Value Study & CFO Simulator →','पूर्ण मूल्य अध्ययन व सिम्युलेटर देखें →')+'</button></div>';
++  return card(L('Research Model · 4-Sector MoSPI Value Study','शोध मॉडल · 4-क्षेत्र MoSPI मूल्य अध्ययन'),'₹'+fx(M.detYr,2)+' Cr/yr',L('3-Yr Holdout: ₹'+fx(M.det3Yr,2)+' Cr · '+M.sig+'/'+M.models+' Clark–West Significant','3-वर्षीय होल्डआउट: ₹'+fx(M.det3Yr,2)+' करोड़ · '+M.sig+'/'+M.models+' सार्थक'),'',body,[]);
++}
++
++function vsSvgStages(goal){
++  var labels=['M1 OLS','Raw Macro','All-Macro','Full Ridge','FWL Ridge (M2)'];
++  var vals=goal.st,maxV=Math.max.apply(null,vals)*1.12||1;
++  var W=560,H=195,padL=118,padR=64,padT=16,barH=24,gap=11;
++  var out='<svg class="vs-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="5-stage RMSE comparison">';
++  vals.forEach(function(v,i){
++    var y=padT+i*(barH+gap),bw=Math.max(4,((W-padL-padR)*(v/maxV)));
++    var col=i===4?'var(--good)':i===0?'var(--brand)':'var(--prev)';
++    out+='<text x="'+(padL-8)+'" y="'+(y+16)+'" text-anchor="end" font-size="11.5" font-weight="'+(i===4?'700':'500')+'" fill="var(--ink)">'+labels[i]+'</text>';
++    out+='<rect x="'+padL+'" y="'+y+'" width="'+bw.toFixed(1)+'" height="'+barH+'" rx="4" fill="'+col+'" opacity="'+(i===4?'0.92':'0.82')+'"/>';
++    out+='<text x="'+(padL+bw+6).toFixed(1)+'" y="'+(y+16)+'" font-size="11.5" font-family="var(--f-mono)" font-weight="'+(i===4?'700':'500')+'" fill="var(--ink)">'+fx(v,goal.u.indexOf('%')>=0?4:1)+'</text>';
++  });
++  return out+'</svg>';
++}
++
++function vsSvgHoldout(ent,unit){
++  var n=ent.a.length;if(!n)return '';
++  var all=ent.a.concat(ent.p1,ent.p2);
++  var mn=Math.min.apply(null,all),mx=Math.max.apply(null,all),sp=(mx-mn)||1;
++  mn-=sp*0.08;mx+=sp*0.08;sp=mx-mn;
++  var W=580,H=210,pL=54,pR=16,pT=22,pB=38,cw=W-pL-pR,ch=H-pT-pB;
++  var xp=function(i){return pL+(n>1?(cw*i/(n-1)):cw/2);};
++  var yp=function(v){return pT+ch-(ch*(v-mn)/sp);};
++  var pathOf=function(arr){return arr.map(function(v,i){return (i?'L':'M')+xp(i).toFixed(1)+','+yp(v).toFixed(1);}).join(' ');};
++  var svg='<svg class="vs-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="12-quarter holdout trajectory">';
++  for(var g=0;g<=3;g++){
++    var gy=pT+ch*g/3,gv=mx-sp*g/3;
++    svg+='<line x1="'+pL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-pR)+'" y2="'+gy.toFixed(1)+'" stroke="var(--line)" stroke-dasharray="3 3"/>';
++    svg+='<text x="'+(pL-6)+'" y="'+(gy+4).toFixed(1)+'" text-anchor="end" font-size="10.5" font-family="var(--f-mono)" fill="var(--muted)">'+fx(gv,unit.indexOf('%')>=0?2:0)+'</text>';
++  }
++  svg+='<path d="'+pathOf(ent.a)+'" fill="none" stroke="var(--ink)" stroke-width="2.4"/>';
++  svg+='<path d="'+pathOf(ent.p1)+'" fill="none" stroke="var(--bad)" stroke-width="1.8" stroke-dasharray="5 4"/>';
++  svg+='<path d="'+pathOf(ent.p2)+'" fill="none" stroke="var(--good)" stroke-width="2.4"/>';
++  ent.q.forEach(function(ql,i){
++    if(i%2===0||i===n-1)svg+='<text x="'+xp(i).toFixed(1)+'" y="'+(H-12)+'" text-anchor="middle" font-size="10" fill="var(--muted)">'+esc(ql.replace('FY20',''))+'</text>';
++  });
++  svg+='<text x="'+pL+'" y="13" font-size="11" font-weight="700" fill="var(--ink)">— Actual</text>';
++  svg+='<text x="'+(pL+72)+'" y="13" font-size="11" font-weight="700" fill="var(--bad)">- - M1 Baseline</text>';
++  svg+='<text x="'+(pL+185)+'" y="13" font-size="11" font-weight="700" fill="var(--good)">— M2 FWL Partial Ridge</text>';
++  return svg+'</svg>';
++}
++
++function vsSvgMonteCarlo(sec,simYr){
++  var W=560,H=78,pL=24,pR=24,minV=sec.p5*0.85,maxV=sec.p95*1.12,sp=(maxV-minV)||1;
++  var xp=function(v){return pL+(W-pL-pR)*Math.max(0,Math.min(1,(v-minV)/sp));};
++  var x5=xp(sec.p5),x50=xp(sec.p50),x95=xp(sec.p95),xd=xp(sec.detYr),xs=xp(simYr);
++  return '<svg class="vs-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Monte Carlo 90 percent confidence band">'+
++    '<line x1="'+pL+'" y1="36" x2="'+(W-pR)+'" y2="36" stroke="var(--line)" stroke-width="6" stroke-linecap="round"/>'+
++    '<rect x="'+x5.toFixed(1)+'" y="26" width="'+(x95-x5).toFixed(1)+'" height="20" rx="6" fill="var(--brand)" opacity="0.24"/>'+
++    '<circle cx="'+x5.toFixed(1)+'" cy="36" r="5" fill="var(--muted)"/>'+
++    '<circle cx="'+x50.toFixed(1)+'" cy="36" r="5" fill="var(--brand)"/>'+
++    '<circle cx="'+x95.toFixed(1)+'" cy="36" r="5" fill="var(--muted)"/>'+
++    '<circle cx="'+xd.toFixed(1)+'" cy="36" r="6" fill="var(--good)"/>'+
++    '<polygon points="'+xs.toFixed(1)+',12 '+(xs-6).toFixed(1)+',23 '+(xs+6).toFixed(1)+',23" fill="var(--accent)"/>'+
++    '<text x="'+x5.toFixed(1)+'" y="64" text-anchor="middle" font-size="10.5" font-family="var(--f-mono)" fill="var(--muted)">P5 ₹'+fx(sec.p5,1)+'</text>'+
++    '<text x="'+x50.toFixed(1)+'" y="64" text-anchor="middle" font-size="10.5" font-family="var(--f-mono)" font-weight="700" fill="var(--brand)">P50 ₹'+fx(sec.p50,1)+'</text>'+
++    '<text x="'+x95.toFixed(1)+'" y="64" text-anchor="middle" font-size="10.5" font-family="var(--f-mono)" fill="var(--muted)">P95 ₹'+fx(sec.p95,1)+'</text>'+
++    '<text x="'+xs.toFixed(1)+'" y="10" text-anchor="middle" font-size="10.5" font-family="var(--f-mono)" font-weight="700" fill="var(--accent)">Sim ₹'+fx(simYr,2)+' Cr</text></svg>';
++}
++
++function vsSimCalc(sec,kArr){
++  var k1=kArr[0],k2=kArr[1],k3=kArr[2],tot=0,rows=[];
++  sec.val.forEach(function(r){
++    var c1=4*r.l1a*k1,c2=sec.isBank?(r.l1b*k2):(4*r.l1b*k2),c3=4*r.l1c*k3,yr=c1+c2+c3;
++    tot+=yr;rows.push({c:r.c,n:r.n,l1a:r.l1a,l1b:r.l1b,l1c:r.l1c,c1:c1,c2:c2,c3:c3,yr:yr,y3:yr*3});
++  });
++  return {totYr:tot,tot3Yr:tot*3,rows:rows};
++}
++
++function screenValue(){
++  var M=VALUE_STUDY.meta;
++  var sec=VALUE_STUDY.sectors.find(function(s){return s.id===state.vsSec;})||VALUE_STUDY.sectors[3];
++  var gIdx=Math.min(state.vsGoal||0,sec.goals.length-1),goal=sec.goals[gIdx];
++  var cIdx=Math.min(state.vsCo||0,goal.ents.length-1),ent=goal.ents[cIdx];
++  var kArr=(state.vsK&&state.vsK.sec===sec.id)?state.vsK.k:sec.kb.slice();
++  var sim=vsSimCalc(sec,kArr);
++
++  var kpis='<div class="vs-kpis">'+
++    '<div class="vs-kpi"><div class="k">'+L('4-Sector Potential Value','4-क्षेत्र संभावित मूल्य')+'</div><div class="v">₹'+fx(M.detYr,2)+' Cr/yr</div><div class="s">'+L('3-Yr Holdout: ₹'+fx(M.det3Yr,2)+' Cr','3 वर्ष: ₹'+fx(M.det3Yr,2)+' करोड़')+'</div></div>'+
++    '<div class="vs-kpi"><div class="k">'+L('Monte Carlo 90% Band','मोंटे कार्लो 90% बैंड')+'</div><div class="v">₹'+fx(M.p5Yr,0)+'–'+fx(M.p95Yr,0)+' Cr</div><div class="s">'+L('5,000 draws · Seed 2026','5,000 ड्रॉ · बीज 2026')+'</div></div>'+
++    '<div class="vs-kpi"><div class="k">'+L('Clark–West Proof','क्लार्क-वेस्ट प्रमाण')+'</div><div class="v">'+M.sig+' / '+M.models+'</div><div class="s">'+L('Models significant (p < 0.05)','सार्थक मॉडल (p < 0.05)')+'</div></div>'+
++    '<div class="vs-kpi"><div class="k">'+L('Layer 1 Error Cut','स्तर 1 त्रुटि कमी')+'</div><div class="v">₹'+fx(M.l1Yr,0)+' Cr/yr</div><div class="s">'+L('+ ₹'+fx(M.l1Gnpa,0)+' Cr GNPA Vol','+ ₹'+fx(M.l1Gnpa,0)+' Cr GNPA मात्रा')+'</div></div></div>';
++
++  var secBtns='<div class="chips">'+VALUE_STUDY.sectors.map(function(s){
++    return '<button data-act="vssec" data-v="'+s.id+'"'+(s.id===sec.id?' style="background:var(--brand);color:var(--on-brand);border-color:var(--brand)"':'')+'>'+L(s.en,s.hi)+' (₹'+fx(s.detYr,1)+' Cr)</button>';
++  }).join('')+'</div>';
++
++  var goalBtns='<div class="chips">'+sec.goals.map(function(g,idx){
++    return '<button data-act="vsgoal" data-v="'+idx+'"'+(idx===gIdx?' style="background:var(--brand);color:var(--on-brand);border-color:var(--brand)"':'')+'>'+esc(g.lbl)+' (+'+fx(g.rg,2)+'%)</button>';
++  }).join('')+'</div>';
++
++  var coBtns='<div class="chips">'+goal.ents.map(function(e,idx){
++    return '<button data-act="vsco" data-v="'+idx+'"'+(idx===cIdx?' style="background:var(--accent);color:#fff;border-color:var(--accent)"':'')+'>'+esc(e.c)+'</button>';
++  }).join('')+'</div>';
++
++  var masterTbl='<div class="vs-tbl-wrap"><table class="vs-tbl"><thead><tr><th>'+L('Sector (2014–2026)','क्षेत्र (2014–2026)')+'</th><th>'+L('Layer 1 Cut/yr','स्तर 1 कमी/वर्ष')+'</th><th>'+L('Layer 2 /yr','स्तर 2 /वर्ष')+'</th><th>'+L('3-Yr Value','3-वर्ष मूल्य')+'</th><th>'+L('MC P5–P95','MC P5–P95')+'</th></tr></thead><tbody>'+
++    VALUE_STUDY.sectors.map(function(s){
++      return '<tr class="'+(s.id===sec.id?'vs-sel':'')+'"><td><b>'+L(s.en,s.hi)+'</b> <span class="small muted">('+s.rows+' rows)</span></td><td class="num">₹'+fx(s.l1Yr,2)+' Cr</td><td class="num"><b>₹'+fx(s.detYr,2)+' Cr</b></td><td class="num">₹'+fx(s.det3Yr,2)+' Cr</td><td class="num">₹'+fx(s.p5,1)+'–'+fx(s.p95,1)+'</td></tr>';
++    }).join('')+
++    '</tbody></table></div>';
++
++  var vifTbl='<div class="vs-tbl-wrap"><table class="vs-tbl"><thead><tr><th>'+L('MoSPI / RBI Predictor (Z₂)','MoSPI / RBI चर (Z₂)')+'</th><th>Raw VIF</th><th>Joint VIF</th><th>Post-FWL VIF</th></tr></thead><tbody>'+
++    goal.z2.map(function(z,i){return '<tr><td><code>'+esc(z)+'</code></td><td class="num">'+fx(goal.vr[i],2)+'</td><td class="num">'+fx(goal.vj[i],2)+'</td><td class="num"><b>'+fx(goal.vo[i],2)+'</b></td></tr>';}).join('')+
++    '</tbody></table></div>';
++
++  var compTbl='<div class="vs-tbl-wrap"><table class="vs-tbl"><thead><tr><th>'+L(sec.isBank?'Bank':'Company',sec.isBank?'बैंक':'कंपनी')+'</th><th>M1 RMSE</th><th>M2 RMSE</th><th>Gain</th><th>M1 MAE</th><th>M2 MAE</th><th>'+L('Live Q1 FY27 Act / M2','लाइव Q1 FY27 वास्तविक / M2')+'</th></tr></thead><tbody>'+
++    goal.ents.map(function(e){
++      var cls=e.rg>=0?'style="color:var(--good);font-weight:700"':'style="color:var(--bad);font-weight:700"';
++      return '<tr><td><b>'+esc(e.n)+'</b></td><td class="num">'+fx(e.m1r,2)+'</td><td class="num">'+fx(e.m2r,2)+'</td><td class="num" '+cls+'>'+(e.rg>=0?'+':'')+fx(e.rg,2)+'%</td><td class="num">'+fx(e.m1m,2)+'</td><td class="num">'+fx(e.m2m,2)+'</td><td class="num">'+fx(e.la,2)+' / <b>'+fx(e.l2,2)+'</b></td></tr>';
++    }).join('')+
++    '</tbody></table></div>';
++
++  var simSliders='<div class="vs-sliders">'+
++    [0,1,2].map(function(idx){
++      var mn=sec.kr[idx][0],mx=sec.kr[idx][1],step=(mx-mn)/40;
++      return '<div class="vs-sl"><label><span>k'+(idx+1)+': '+esc(sec.ch[idx])+'</span><span class="num">'+(kArr[idx]*100).toFixed(2)+'%</span></label><input type="range" data-vsk="'+idx+'" min="'+mn+'" max="'+mx+'" step="'+step.toFixed(5)+'" value="'+kArr[idx]+'"></div>';
++    }).join('')+'</div>';
++
++  var simTbl='<div class="vs-tbl-wrap"><table class="vs-tbl"><thead><tr><th>'+L(sec.isBank?'Bank':'Company',sec.isBank?'बैंक':'कंपनी')+'</th><th>'+L('Ch1 (/yr)','चैनल 1')+'</th><th>'+L('Ch2 (/yr)','चैनल 2')+'</th><th>'+L('Ch3 (/yr)','चैनल 3')+'</th><th>'+L('Simulated /yr','अनुमानित /वर्ष')+'</th><th>'+L('3-Yr Total','3-वर्ष कुल')+'</th></tr></thead><tbody>'+
++    sim.rows.map(function(r){
++      return '<tr><td><b>'+esc(r.n)+'</b></td><td class="num">₹'+fx(r.c1,2)+'</td><td class="num">₹'+fx(r.c2,2)+'</td><td class="num">₹'+fx(r.c3,2)+'</td><td class="num"><b>₹'+fx(r.yr,2)+' Cr</b></td><td class="num">₹'+fx(r.y3,2)+' Cr</td></tr>';
++    }).join('')+
++    '</tbody></table></div>';
++
++  return '<section><div class="kicker">'+L('MoSPI Research Grant · Business Value Assessment','MoSPI शोध अनुदान · व्यावसायिक मूल्य मूल्यांकन')+'</div>'+
++    '<h1>'+L('What is the financial value of official statistics?','आधिकारिक आँकड़ों का वित्तीय मूल्य क्या है?')+'</h1>'+
++    '<p class="lede">'+L('Empirical evidence across 4 Indian sectors & 20 listed companies (2014–2026) comparing corporate-only forecasts (M1) against MoSPI/RBI-augmented FWL Partial Ridge models (M2).','4 भारतीय क्षेत्रों और 20 सूचीबद्ध कंपनियों (2014–2026) में केवल-कॉर्पोरेट मॉडल (M1) बनाम MoSPI/RBI FWL पार्शियल रिज मॉडल (M2) का अनुभवजन्य मूल्यांकन।')+'</p>'+
++    '<div style="margin-top:8px"><span class="vs-badge">'+L('Research Model · Asian Business School · Zero Grant Cost in CBA','शोध मॉडल · एशियन बिज़नेस स्कूल · CBA में शून्य अनुदान लागत')+'</span></div></section>'+
++    kpis+
++    '<section class="card"><h2>'+L('4-Sector Executive Scorecard (2014–2026 Full Parity)','4-क्षेत्र कार्यकारी स्कोरकार्ड (2014–2026 पूर्ण समता)')+'</h2>'+secBtns+masterTbl+'</section>'+
++    '<section class="card"><h2>'+L('Econometric Evidence & 5-Stage Progression — ','अर्थमितीय प्रमाण व 5-चरणीय प्रगति — ')+L(sec.en,sec.hi)+'</h2>'+goalBtns+
++      '<div class="vs-note"><b>'+esc(goal.lbl)+' (λ='+goal.lam+'):</b> M1 RMSE '+fx(goal.m1r,4)+' → M2 RMSE <b>'+fx(goal.m2r,4)+'</b> (<b>+'+fx(goal.rg,2)+'%</b> RMSE | +'+fx(goal.mg,2)+'% MAE | Holdout R² '+fx(goal.r21,2)+'% → <b>'+fx(goal.r22,2)+'%</b>) · Clark–West <b>t = '+(goal.cwt>=0?'+':'')+fx(goal.cwt,2)+', p = '+(goal.cwp<0.0001?'<0.0001':goal.cwp.toFixed(4))+'</b> '+(goal.cwp<0.05?'<span class="vs-sig">Significant (p&lt;0.05)</span>':'<span class="vs-ns">Non-Significant</span>')+'</div>'+
++      vsSvgStages(goal)+vifTbl+'</section>'+
++    '<section class="card"><h2>'+L('12-Quarter Rolling Holdout Trajectory & Company Scorecard','12-तिमाही रोलिंग होल्डआउट व कंपनी स्कोरकार्ड')+'</h2>'+coBtns+
++      '<p class="small muted" style="margin:4px 0">'+esc(ent.n)+' · '+esc(goal.lbl)+' · M1 RMSE '+fx(ent.m1r,2)+' → M2 RMSE <b>'+fx(ent.m2r,2)+'</b> ('+(ent.rg>=0?'+':'')+fx(ent.rg,2)+'%)</p>'+
++      vsSvgHoldout(ent,goal.u)+compTbl+'</section>'+
++    '<section class="card"><h2>'+L('Interactive Two-Layer Valuation & CFO Simulator — ','इंटरैक्टिव द्वि-स्तरीय मूल्यांकन व CFO सिम्युलेटर — ')+L(sec.en,sec.hi)+'</h2>'+
++      '<p class="small muted" style="margin:0 0 8px">'+L('Layer 1 observed Rupee error cuts stay fixed (zero assumptions). Adjust operational benchmarks (k₁, k₂, k₃) within their 5,000-draw Monte Carlo triangular ranges to stress-test Layer 2 potential value.','स्तर 1 की प्रत्यक्ष त्रुटि कमी स्थिर रहती है। स्तर 2 के संभावित मूल्य का परीक्षण करने के लिए k₁, k₂, k₃ स्लाइडर समायोजित करें।')+'</p>'+
++      '<div class="chips"><button data-act="vspreset" data-v="low">'+L('Conservative (Low)','रूढ़िवादी (न्यूनतम)')+'</button><button data-act="vspreset" data-v="base">'+L('Base Deterministic','आधार निर्धारक')+'</button><button data-act="vspreset" data-v="high">'+L('Optimistic (High)','आशावादी (अधिकतम)')+'</button><button data-act="vsdl">'+L('Download Audit CSV ↓','ऑडिट CSV डाउनलोड करें ↓')+'</button></div>'+
++      simSliders+vsSvgMonteCarlo(sec,sim.totYr)+
++      '<div class="vs-note"><b>'+L('Simulated Layer 2 Potential Value:','अनुमानित स्तर 2 संभावित मूल्य:')+' ₹'+fx(sim.totYr,2)+' Cr/yr</b> ('+L('3-Yr Holdout:','3 वर्ष:')+' <b>₹'+fx(sim.tot3Yr,2)+' Cr</b>) · '+L('Deterministic Base:','आधार:')+' ₹'+fx(sec.detYr,2)+' Cr/yr · '+L('MC 90% Band:','MC 90% बैंड:')+' ₹'+fx(sec.p5,2)+'–₹'+fx(sec.p95,2)+' Cr/yr</div>'+
++      simTbl+'</section>';
++}
++
+ function screenHome(){
+   var c=DATA.cpi.headline.all,g=DATA.gdp.real,i=DATA.iip.overall,u=DATA.plfs.ur.all;
+   var tiles='<div class="tiles">'+
+     tile('cpi',L('Retail inflation','खुदरा महँगाई'),fx(c[0],2)+'%',L(PE('c','short')+' · provisional',PH('c','short')+' · अनंतिम'),arrow(c[0],c[1],2,L(PE('c','pms'),PH('c','pm'))),L('inflation','महँगाई'))+
+     tile('gdp',L('GDP growth','GDP वृद्धि'),fx(g[0],1)+'%',L(PE('g','qrs'),PH('g','qrs')),arrow(g[0],g[1],1,L('last year','पिछले साल')),'GDP growth')+
+     tile('iip',L('Industrial output','औद्योगिक उत्पादन'),fx(i[0],1)+'%',L(PE('i','short')+' · quick est.',PH('i','short')+' · त्वरित अनुमान'),arrow(i[0],i[1],1,L(PE('i','pms')+' (revised)',PH('i','pm')+' (संशोधित)')),L('industrial output','औद्योगिक उत्पादन'))+
+-    tile('plfs',L('Unemployment','बेरोज़गारी दर'),fx(u[0],1)+'%',L(PE('p','short')+' · age 15+',PH('p','short')+' · आयु 15+'),arrow(u[0],u[1],1,L(PE('p','pms'),PH('p','pm'))),L('unemployment','बेरोज़गारी'))+'</div>';
++    tile('plfs',L('Unemployment','बेरोज़गारी दर'),fx(u[0],1)+'%',L(PE('p','short')+' · age 15+',PH('p','short')+' · आयु 15+'),arrow(u[0],u[1],1,L(PE('p','pms'),PH('p','pm'))),L('unemployment','बेरोज़गारी'))+tile('wpi',L('Wholesale inflation (WPI)','थोक महँगाई (WPI)'),fx(DATA.wpi.headline[0],2)+'%',L(PE('w','short')+' · base 2011-12',PH('w','short')+' · आधार 2011-12'),arrow(DATA.wpi.headline[0],DATA.wpi.headline[1],2,L(PE('w','pms'),PH('w','pm'))),L('wholesale inflation WPI','थोक महँगाई WPI'))+'</div>';
+   var hs=state.homeSt,hst=STATE_BY[hs],hsec=state.homeSec,P=DATA.plfs;
+   var opts=STATES.slice().sort(function(x,y){return stName(x).localeCompare(stName(y),state.lang==='hi'?'hi':'en');});
+   var sel='<div class="field-col"><label class="small muted" for="home-state">'+L('Choose your state or UT','अपना राज्य या केंद्र शासित प्रदेश चुनें')+'</label><select id="home-state"><option value="IN"'+(hs==='IN'?' selected':'')+'>'+L('All India','पूरा भारत')+'</option>'+opts.map(function(s){return '<option value="'+s.c+'"'+(hs===s.c?' selected':'')+'>'+esc(stName(s))+'</option>';}).join('')+'</select></div>';
+@@ -1322,7 +1547,7 @@ function screenStates(){
+ }
+ 
+ function screenAsk(){
+-  var chips=[L('How high is inflation?','महँगाई कितनी है?'),L('Which items got costlier?','कौन सी चीज़ें महँगी हुईं?'),L('How fast is the economy growing?','अर्थव्यवस्था कितनी तेज़ बढ़ रही है?'),L('Unemployment in rural areas','ग्रामीण बेरोज़गारी'),L('Women in the workforce','कार्यबल में महिलाएँ'),L('How is factory output?','कारखानों का उत्पादन कैसा है?'),L('Inflation in Kerala','केरल में महँगाई')];
++  var chips=[L('How high is inflation?','महँगाई कितनी है?'),L('Which items got costlier?','कौन सी चीज़ें महँगी हुईं?'),L('How fast is the economy growing?','अर्थव्यवस्था कितनी तेज़ बढ़ रही है?'),L('Unemployment in rural areas','ग्रामीण बेरोज़गारी'),L('Women in the workforce','कार्यबल में महिलाएँ'),L('How is factory output?','कारखानों का उत्पादन कैसा है?'),L('Inflation in Kerala','केरल में महँगाई'),L('Wholesale inflation (WPI)','थोक महँगाई (WPI)'),L('Financial value of official statistics','आधिकारिक आँकड़ों का वित्तीय मूल्य')];
+   var miss='';
+   if(state.askMiss){
+     miss='<div class="card"><div class="verdict v-na"><span class="dot"></span>'+L('No official figure for that in AnKSetu yet','इसका आधिकारिक आँकड़ा अभी AnKSetu में नहीं है')+'</div><p>'+L('This snapshot covers retail and food inflation, price changes of key items, GDP growth, industrial output, and unemployment and labour force figures. AnKSetu does not guess when it has no official number.','इस स्नैपशॉट में खुदरा और खाद्य महँगाई, प्रमुख वस्तुओं की कीमतों में बदलाव, GDP वृद्धि, औद्योगिक उत्पादन तथा बेरोज़गारी और श्रम बल के आँकड़े हैं। आधिकारिक संख्या न होने पर AnKSetu अनुमान नहीं लगाता।')+'</p>'+dymHtml()+'<div id="ai-slot"><button class="btn ghost small" data-act="ai" id="ai-btn" hidden>'+L('Ask Claude, using only these figures','Claude से पूछें, केवल इन आँकड़ों के आधार पर')+'</button></div></div>';
+@@ -1352,7 +1577,7 @@ function screenCheck(){
+     '<div id="chk-out" aria-live="polite">'+(state.chkHtml||'')+'</div>';
+ }
+ function screenSources(){
+-  var ds=['cpi','plfs','plfsq','iip','gdp'].map(function(k){var s=SRC[k];
++  var ds=['cpi','wpi','plfs','plfsq','iip','gdp'].map(function(k){var s=SRC[k];
+     return '<div class="dset"><h3>'+esc(T(s.name))+'</h3><div class="small muted">'+esc(T(s.period))+' · '+L('Released','जारी')+' '+fmtDate(s.rel)+' · '+esc(T(s.status))+'</div><div class="small muted">'+provLine(k)+'</div><a class="small" href="'+s.url+'" target="_blank" rel="noopener">'+L('Open the official release','आधिकारिक रिलीज़ खोलें')+' ↗</a></div>';}).join('');
+   var up=UPCOMING.map(function(u){return '<div class="row"><span class="l">'+L(u.en,u.hi)+(u.noteEn?'<div class="small muted">'+L(u.noteEn,u.noteHi)+'</div>':'')+'</span><span class="v" style="font-size:15px">'+fmtDate(u.d)+'</span></div>';}).join('');
+   var gl=[
+@@ -1486,7 +1711,7 @@ function skeleton(){
+ function render(keepScroll){
+   var y=window.scrollY;
+   if(booting){app.innerHTML=shell(skeleton());clockTick();return;}
+-  var body={home:screenHome,ask:screenAsk,states:screenStates,industry:screenIndustry,prices:screenPrices,check:screenCheck,sources:screenSources,outlook:screenOutlook}[state.tab]();
++  var body={home:screenHome,ask:screenAsk,states:screenStates,industry:screenIndustry,prices:screenPrices,check:screenCheck,sources:screenSources,value:screenValue,outlook:screenOutlook}[state.tab]();
+   document.documentElement.lang=state.lang==='hi'?'hi':'en';
+   app.innerHTML=shell(staleBanner()+body);
+   window.scrollTo(0,keepScroll?y:0);
+@@ -1551,6 +1776,20 @@ document.addEventListener('click',function(e){
+     var nb=document.querySelector(host+' [data-act="stsel"][data-v="'+v+'"]');if(nb&&nb.focus)nb.focus({preventScroll:true});
+   }
+   else if(act==='openst'){state.stSel=v;state.stInd=el.getAttribute('data-i')||'cpi';state.stSec=el.getAttribute('data-s')||'all';state.tab='states';render(false);}
++  else if(act==='vssec'){state.vsSec=v;state.vsGoal=0;state.vsCo=0;state.vsK=null;render(true);}
++  else if(act==='vsopen'){state.vsSec=v;state.vsGoal=0;state.vsCo=0;state.vsK=null;state.tab='value';render(false);}
++  else if(act==='vsgoal'){state.vsGoal=parseInt(v,10)||0;state.vsCo=0;render(true);}
++  else if(act==='vsco'){state.vsCo=parseInt(v,10)||0;render(true);}
++  else if(act==='vspreset'){
++    var sc=VALUE_STUDY.sectors.find(function(x){return x.id===state.vsSec;})||VALUE_STUDY.sectors[3];
++    var nk=v==='low'?[sc.kr[0][0],sc.kr[1][0],sc.kr[2][0]]:v==='high'?[sc.kr[0][1],sc.kr[1][1],sc.kr[2][1]]:sc.kb.slice();
++    state.vsK={sec:sc.id,k:nk};render(true);
++  }
++  else if(act==='vsdl'){
++    var lines=['Sector,Entity,Ch1_Annual_Cr,Ch2_Annual_Cr,Ch3_Annual_Cr,Total_Annual_Cr,Total_3Yr_Cr'];
++    VALUE_STUDY.sectors.forEach(function(sc){sc.val.forEach(function(r){lines.push([sc.en,'"'+r.n+'"',r.c1,r.c2,r.c3,r.yr,r.y3].join(','));});});
++    var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));a.download='anksetu-mospi-value-study-audit.csv';a.click();
++  }
+ });
+ document.addEventListener('submit',function(e){
+   var f=e.target.getAttribute('data-form');if(!f)return;e.preventDefault();
+@@ -1560,6 +1799,13 @@ document.addEventListener('submit',function(e){
+ document.addEventListener('input',function(e){
+   var c=e.target.getAttribute&&e.target.getAttribute('data-sp');
+   if(c){state.spend[c]=e.target.value===''?0:Math.max(0,parseFloat(e.target.value)||0);var r=$('#pr-result');if(r)r.innerHTML=pricesResult();}
++  var vsk=e.target.getAttribute&&e.target.getAttribute('data-vsk');
++  if(vsk!==null&&vsk!==undefined){
++    var sc=VALUE_STUDY.sectors.find(function(x){return x.id===state.vsSec;})||VALUE_STUDY.sectors[3];
++    var cur=(state.vsK&&state.vsK.sec===sc.id)?state.vsK.k.slice():sc.kb.slice();
++    cur[parseInt(vsk,10)]=parseFloat(e.target.value)||cur[parseInt(vsk,10)];
++    state.vsK={sec:sc.id,k:cur};render(true);
++  }
+ });
+ document.addEventListener('change',function(e){
+   if(e.target&&e.target.id==='home-state'){
+@@ -1724,7 +1970,17 @@ function buildPlfsq(b){
+     T3.forEach(function(t){IND[t].india=cl(b.india[t]);});PD.q=cl(b.period);STATE_READ.plfsq=b.asOf;
+   }};
+ }
+-var BUILDERS={cpi:buildCpi,iip:buildIip,gdp:buildGdp,plfs:buildPlfs,plfsq:buildPlfsq};
++function buildWpi(b){
++  blockHead(b,'wpi','m','w');var d=b.data;need(isObj(d),'wpi: data');
++  need(pairOK(d.headline,R_GRO),'wpi.headline');need(num(d.index,[50,500]),'wpi.index');
++  var gn=baseNames(BASE.DATA.wpi.groups);exactKeys(d.groups,gn,'wpi.groups');
++  gn.forEach(function(k){need(num(d.groups[k],R_GRO),'wpi.groups.'+k);});
++  return {key:'wpi',parts:{},apply:function(){
++    PD.w=cl(b.period);DATA.wpi.headline=cl(d.headline);DATA.wpi.index=d.index;
++    DATA.wpi.groups.forEach(function(r){r.v=d.groups[r.en];});
++  }};
++}
++var BUILDERS={cpi:buildCpi,wpi:buildWpi,iip:buildIip,gdp:buildGdp,plfs:buildPlfs,plfsq:buildPlfsq};
+ /* peer groups are accepted only if they were computed from the very numbers now on screen */
+ function peersMatchTables(P){
+   try{

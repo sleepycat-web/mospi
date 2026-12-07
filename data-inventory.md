@@ -74,3 +74,12 @@ curl -s http://localhost:3000/data.json | python3 -m json.tool | less
 - `errors` shows a block that failed entirely.
 - `skipped` lists optional parts that were dropped (for example `items` or `groups`) while the rest of the block was still sent.
 - In the app, the sidebar dot is green when live data was applied. The Sources screen lists every block and any the app rejected.
+
+---
+
+## 4. Extended Modules (`rana2hin` upgrades)
+
+| Data | Source / Endpoint | App Field | Notes |
+|---|---|---|---|
+| ✅ Wholesale Price Index (WPI) headline & 3 major groups | `wpi/getWpiData` (`api/data.js`) | `DATA.wpi` | Live with snapshot fallback if endpoint is unavailable |
+| 🟡 4-Sector MoSPI Business Value Study (20 companies, 2014–2026) | Compiled from audited sector master JSONs | `VALUE_STUDY` | Clearly labelled *Research Model*; updated when sector pipelines are re-run |
