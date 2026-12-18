@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Layout, type TabKey } from './components/Layout';
+import { CoverPage } from './components/CoverPage';
 import { useMospiLive } from './hooks/useMospiLive';
 import { HomePage } from './pages/HomePage';
 import { ValueStudyPage } from './pages/ValueStudyPage';
@@ -15,6 +16,7 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(() => localStorage.getItem('anksetu-theme') === 'dark');
   const [vsSector, setVsSector] = useState<string>('bank');
   const [presetQ, setPresetQ] = useState<string>('');
+  const [entered, setEntered] = useState<boolean>(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -37,6 +39,21 @@ export default function App() {
     setTab('value');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (!entered) {
+    return (
+      <CoverPage
+        lang={lang}
+        setLang={setLang}
+        dark={dark}
+        setDark={setDark}
+        onEnter={() => {
+          setEntered(true);
+          window.scrollTo({ top: 0 });
+        }}
+      />
+    );
+  }
 
   return (
     <Layout tab={tab} setTab={setTab} lang={lang} setLang={setLang} dark={dark} setDark={setDark} liveMeta={meta}>

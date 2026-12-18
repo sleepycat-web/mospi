@@ -27,9 +27,9 @@ interface LayoutProps {
 }
 
 /** Original AnkSetu mark: white disc, saffron ring, green dashed inner ring, three navy bars under a saffron arch. */
-function Logo() {
+export function Logo({ className = 'h-10 w-10' }: { className?: string }) {
   return (
-    <svg className="h-10 w-10 shrink-0" viewBox="0 0 48 48" role="img" aria-label="AnkSetu">
+    <svg className={cn('shrink-0', className)} viewBox="0 0 48 48" role="img" aria-label="AnkSetu">
       <circle cx="24" cy="24" r="22.5" fill="#fff" stroke="#FF9933" strokeWidth="3" />
       <circle cx="24" cy="24" r="17.5" fill="none" stroke="#138808" strokeWidth="1.2" strokeDasharray="2 2.2" />
       <rect x="14" y="25" width="4.6" height="9" rx="1" fill="#0B2A5B" />
@@ -70,7 +70,7 @@ export function Layout({ tab, setTab, lang, setLang, dark, setDark, liveMeta, ch
                 <span className="text-[21px] font-extrabold leading-none tracking-tight">
                   Ank<span className="text-gov-saffron">Setu</span>
                 </span>
-                <span className="num rounded bg-gov-navy2 px-1.5 py-1 text-[11px] font-semibold leading-none text-blue-100 dark:bg-[#13274A]">2.1</span>
+                <span className="num rounded bg-gov-navy2 px-1.5 py-1 text-[11px] font-semibold leading-none text-blue-100 dark:bg-[#13274A]">2.2</span>
               </div>
               <p className="mt-1 hidden truncate text-xs text-blue-100 sm:block">
                 {L('India Official Statistics & Business Value Intelligence', 'भारतीय आधिकारिक आँकड़े एवं व्यावसायिक मूल्य विश्लेषण')}
